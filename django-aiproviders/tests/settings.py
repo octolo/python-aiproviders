@@ -4,14 +4,13 @@ import os
 from pathlib import Path
 
 try:
-    from dotenv import load_dotenv  # type: ignore[import-not-found]
+    from dotenv import load_dotenv
 
     env_path = Path(__file__).resolve().parent.parent / ".env"
     if env_path.exists():
         load_dotenv(env_path)
-        print(f"✓ Environment variables loaded from {env_path}")
 except ImportError:
-    print("⚠️ python-dotenv not installed. Install with: pip install python-dotenv")
+    pass
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -44,7 +43,7 @@ MIDDLEWARE = [
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [os.path.join(BASE_DIR, "templates")],
+        "DIRS": [],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -60,7 +59,7 @@ TEMPLATES = [
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": "db.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",
     }
 }
 
@@ -73,8 +72,3 @@ STATIC_URL = "/static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 ROOT_URLCONF = "tests.urls"
-
-INSTALLED_APPS += [
-    "django_geoaddress",
-    "django_pymissive",
-]

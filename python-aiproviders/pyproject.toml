@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aiproviders"
-version = "0.1.0"
-description = "Python library for AI provider management. Provides a unified interface to multiple AI providers (OpenAI, Anthropic, Google, Mistral, Meta, etc.) using ProviderKit."
+version = "0.2.0"
+description = "Python library for AI provider management. Provides a unified interface to AI providers using ProviderKit."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -19,6 +19,10 @@ keywords = [
   "anthropic",
   "mistral",
   "google",
+  "groq",
+  "grok",
+  "deepseek",
+  "bedrock",
   "meta",
   "provider",
   "python",
@@ -36,7 +40,7 @@ classifiers = [
 dependencies = [
   "clicommands>=0.1.0",
   "providerkit",
-  "python-dotenv>=1.0.0",
+  "openai>=1.0.0",
 ]
 
 [project.scripts]
@@ -49,8 +53,15 @@ Documentation = "https://github.com/hicinformatic/python-aiproviders/tree/main/p
 Issues = "https://github.com/hicinformatic/python-aiproviders/issues"
 
 [tool.setuptools]
-license-files = ["../LICENSE"]
-package-data = {aiproviders = [".commands.json"]}
+license-files = ["LICENSE"]
+
+[tool.setuptools.package-data]
+aiproviders = [
+  ".commands.json",
+  "providers/actions/*.json",
+  "providers/formats/*.json",
+  "providers/schemas/*.json",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

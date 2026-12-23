@@ -3,14 +3,33 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
+from aiproviders.helpers import prompt as prompt_ai
+from django.contrib.admin.views.decorators import staff_member_required
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 
-from aiproviders.helpers import prompt as prompt_ai
-
 from ..models import AIProviderModel
+from ..traces import record_handle
+
+logger = logging.getLogger(__name__)
+
+
+def _as_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (dict, list)):
+        for key in ("content", "message", "result", "text"):
+            if isinstance(value, dict) and key in value:
+                nested = _as_text(value[key])
+                if nested:
+                    return nested
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
 
 
 def _extract_content_and_usage(response: Any) -> tuple[str, dict[str, Any] | None]:
@@ -23,24 +42,33 @@ def _extract_content_and_usage(response: Any) -> tuple[str, dict[str, Any] | Non
             return response, None
     if not isinstance(data, dict):
         return str(response), None
-    content = None
+
     usage = None
-    if "Result" in data and isinstance(data["Result"], dict):
-        r = data["Result"]
-        content = r.get("content")
-        usage = r.get("usage")
-    if content is None and "raw" in data:
-        raw = data["raw"]
-        if isinstance(raw, dict) and "result" in raw:
-            content = raw["result"].get("content") if isinstance(raw["result"], dict) else None
-        if usage is None and isinstance(raw, dict) and "usage" in raw:
-            usage = raw["usage"]
-    if content is None:
-        content = str(data)
-    return content or "", usage
+    candidates: list[Any] = []
+    if isinstance(data.get("Result"), dict):
+        candidates.append(data["Result"])
+        usage = data["Result"].get("usage")
+    raw = data.get("raw")
+    if isinstance(raw, dict):
+        if isinstance(raw.get("result"), dict):
+            candidates.append(raw["result"])
+        if usage is None:
+            usage = raw.get("usage")
+    candidates.append(data)
+
+    content = ""
+    for candidate in candidates:
+        content = _as_text(candidate)
+        if content:
+            break
+        if isinstance(candidate, dict) and usage is None:
+            usage = candidate.get("usage")
+    return content, usage if isinstance(usage, dict) else None
 
 
-def _get_prompt_params(request: HttpRequest) -> tuple[str, list, str | None, bool, dict]:
+def _get_prompt_params(
+    request: HttpRequest,
+) -> tuple[str, list, str | None, bool, dict]:
     """Extract q, conversation, backend, first, context from GET or POST (JSON)."""
     if request.method == "POST":
         try:
@@ -69,13 +97,16 @@ def _get_prompt_params(request: HttpRequest) -> tuple[str, list, str | None, boo
     return query, conversation, backend, first, context
 
 
+@staff_member_required
 def prompt(request: HttpRequest) -> HttpResponse:
     """Run prompt via AI providers.
 
     GET: Page HTML or ?q=...&format=json (legacy)
     POST: JSON body {q, conversation?, bck?, first?} -> JSON response
     """
-    format_type = request.GET.get("format", "html") if request.method == "GET" else "json"
+    format_type = (
+        request.GET.get("format", "html") if request.method == "GET" else "json"
+    )
     query, conversation, backend, first, context = _get_prompt_params(request)
     if request.method == "POST":
         format_type = "json"
@@ -83,7 +114,7 @@ def prompt(request: HttpRequest) -> HttpResponse:
     results = []
 
     if query:
-        kwargs = {"first": first}
+        kwargs: dict[str, Any] = {"first": first}
         if backend:
             kwargs["attribute_search"] = {"name": backend}
         if conversation:
@@ -95,17 +126,43 @@ def prompt(request: HttpRequest) -> HttpResponse:
             response_raw = None
             if "error" not in pv:
                 try:
-                    response_raw = pv["provider"].response("prompt", output_format="json")
+                    response_raw = pv["provider"].response(
+                        "prompt", output_format="json"
+                    )
                 except Exception:
+                    logger.exception(
+                        "Failed to format prompt response for %s", pv.get("name")
+                    )
                     response_raw = None
-            content, usage = _extract_content_and_usage(response_raw) if response_raw else ("", None)
-            results.append({
-                "provider_name": pv.get("name", ""),
-                "content": content,
-                "usage": usage,
-                "response_time": pv.get("response_time", 0),
-                "error": pv.get("error"),
-            })
+            content, usage = (
+                _extract_content_and_usage(response_raw) if response_raw else ("", None)
+            )
+            provider = pv.get("provider")
+            model_name = ""
+            if provider is not None:
+                model_name = str(getattr(provider, "default_model", "") or "")
+            record_handle(
+                instruction=query,
+                conversation=conversation,
+                context=context,
+                provider_name=str(pv.get("name", "")),
+                model_name=model_name,
+                usage=usage,
+                response={
+                    "content": content,
+                    "error": pv.get("error"),
+                    "raw": response_raw,
+                },
+            )
+            results.append(
+                {
+                    "provider_name": pv.get("name", ""),
+                    "content": content,
+                    "usage": usage,
+                    "response_time": pv.get("response_time", 0),
+                    "error": pv.get("error"),
+                }
+            )
 
     if format_type == "json":
         return JsonResponse(
@@ -126,7 +183,7 @@ def prompt(request: HttpRequest) -> HttpResponse:
         )
 
     providers = AIProviderModel.objects.all()
-    context = {
+    template_context = {
         "results": results,
         "query": query,
         "backend": backend,
@@ -134,4 +191,4 @@ def prompt(request: HttpRequest) -> HttpResponse:
         "count": len(results),
         "providers": providers,
     }
-    return render(request, "aiproviders/prompt_list.html", context)
+    return render(request, "aiproviders/prompt_list.html", template_context)

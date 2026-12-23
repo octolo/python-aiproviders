@@ -1,4 +1,3 @@
-"""lib example - Example Python library with src/ structure."""
+"""Unified AI provider library built on ProviderKit."""
 
-__version__ = "0.1.0"
-
+__version__ = "0.2.0"

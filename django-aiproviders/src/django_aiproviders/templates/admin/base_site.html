@@ -4,10 +4,10 @@
 {% block extrahead %}
   {{ block.super }}
   <link rel="stylesheet" href="{% static 'css/aiproviders-widget.css' %}">
-  <script>window.AIPROVIDERS_WIDGET_URL = "{% url 'aiproviders_widget' %}"; window.AIPROVIDERS_PROMPT_URL = "{% url 'aiproviders_prompt' %}";</script>
+  <script>
+    window.AIPROVIDERS_WIDGET_URL = "{% url 'aiproviders_widget' %}";
+    window.AIPROVIDERS_PROMPT_URL = "{% url 'aiproviders_prompt' %}";
+    window.AIPROVIDERS_ICON_URL = "{% static 'img/ai-icon.svg' %}";
+  </script>
   <script src="{% static 'js/aiproviders.js' %}"></script>
-{% endblock %}
-
-{% block content %}
-tatatata
 {% endblock %}

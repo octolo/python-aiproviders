@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from clicommands.commands.args import parse_args_from_config
 from clicommands.commands.base import Command
@@ -10,6 +11,11 @@ from clicommands.utils import format_tabulate, print_header, print_separator
 from providerkit.commands.provider import _PROVIDER_COMMAND_CONFIG
 
 from aiproviders.helpers import prompt
+from aiproviders.providers import AIProviderBase
+
+_TEXT_KEYS = ("content", "message", "text", "result", "Result")
+_ACTIONS = tuple(AIProviderBase.ai_actions)
+_FORMATS = ("text", "json", "html", "csv", "xml")
 
 
 def _print_usage_recap(provider) -> None:
@@ -46,22 +52,89 @@ _ARG_CONFIG = {
     "query": {"type": str, "default": ""},
     "context": {"type": str, "default": "{}"},
     "conversation": {"type": str, "default": "[]"},
+    "intent": {"type": str, "default": ""},
+    "output": {"type": str, "default": ""},
+    **{name: {"type": "store_true"} for name in (*_ACTIONS, *_FORMATS)},
 }
+
+
+def _answer_text(value: Any) -> str:
+    """Return the readable text buried in a provider payload."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = value.strip()
+        if text[:1] in "{[":
+            try:
+                nested = _answer_text(json.loads(text))
+            except json.JSONDecodeError:
+                return text
+            return nested or text
+        return text
+    if isinstance(value, dict):
+        for key in _TEXT_KEYS:
+            if key not in value:
+                continue
+            nested = _answer_text(value[key])
+            if nested and nested != value:
+                return nested
+        return ""
+    if isinstance(value, list):
+        parts = [_answer_text(item) for item in value]
+        return "\n".join(part for part in parts if part)
+    return str(value).strip()
+
+
+def _chosen_name(parsed: dict[str, Any], explicit: str, choices: tuple[str, ...]) -> str:
+    flags = [name for name in choices if parsed.get(name)]
+    if explicit and flags and explicit not in flags:
+        names = ", ".join([explicit, *flags])
+        raise ValueError(f"Conflicting choices: {names}")
+    if len(flags) > 1:
+        raise ValueError(f"Conflicting choices: {', '.join(flags)}")
+    return explicit or (flags[0] if flags else "")
+
+
+def _direct_call(parsed: dict[str, Any]) -> dict[str, str]:
+    """Return intent and output format when the planner must be skipped."""
+    intent = _chosen_name(parsed, str(parsed.get("intent") or ""), _ACTIONS)
+    output = _chosen_name(parsed, str(parsed.get("output") or ""), _FORMATS)
+    if intent and intent not in _ACTIONS:
+        raise ValueError(f"Unknown intent: {intent}. Choices: {', '.join(_ACTIONS)}")
+    if output and output not in _FORMATS:
+        raise ValueError(f"Unknown format: {output}. Choices: {', '.join(_FORMATS)}")
+    direct: dict[str, str] = {}
+    if intent:
+        direct["intent"] = intent
+        direct["output_type"] = output or "text"
+    elif output:
+        direct["output_type"] = output
+    return direct
 
 
 def _prompt_command(args: list[str]) -> bool:
     parsed = parse_args_from_config(args, _ARG_CONFIG, prog="prompt")
+    try:
+        direct = _direct_call(parsed)
+        context = json.loads(parsed.get("context") or "{}")
+        conversation = json.loads(parsed.get("conversation") or "[]")
+    except (json.JSONDecodeError, ValueError) as exc:
+        print(exc)
+        return False
     kwargs = {}
     attr = parsed.get("attr")
     kwargs["attribute_search"] = attr.get("kwargs", {}) if isinstance(attr, dict) else {}
     output_format = parsed.get("format", "terminal")
-    raw = parsed.pop("raw", False)
-    instruction = parsed.pop("instruction") or parsed.pop("query")
-    first = parsed.pop("first", False)
-    context = json.loads(parsed.pop("context", "{}") or "{}")
-    conversation = json.loads(parsed.pop("conversation", "[]") or "[]")
+    raw = parsed.get("raw", False)
+    instruction = parsed.get("instruction") or parsed.get("query")
+    first = parsed.get("first", False)
     pvs_results = prompt(
-        instruction, first=first, conversation=conversation, context=context, **kwargs
+        instruction,
+        first=first,
+        conversation=conversation,
+        context=context,
+        **direct,
+        **kwargs,
     )
     for pv in pvs_results:
         name = pv["provider"].name
@@ -69,9 +142,21 @@ def _prompt_command(args: list[str]) -> bool:
         print_separator()
         print_header(f"{name} - {time}s")
         print_separator()
-        print(pv["provider"].response("prompt", raw=raw, output_format=output_format))
-        _print_usage_recap(pv["provider"])
+        provider = pv["provider"]
+        if raw:
+            print(provider.response("prompt", raw=raw, output_format=output_format))
+        else:
+            try:
+                payload = provider.get_service_result("prompt")
+            except (AttributeError, ValueError):
+                payload = None
+            answer = _answer_text(payload)
+            print(answer or provider.response("prompt", output_format=output_format))
+        _print_usage_recap(provider)
     return True
 
 
-prompt_command = Command(_prompt_command, "Run prompt (use --instruction or --query)")
+prompt_command = Command(
+    _prompt_command,
+    "Run prompt. --chat skips planning. Actions: " + ", ".join(_ACTIONS),
+)

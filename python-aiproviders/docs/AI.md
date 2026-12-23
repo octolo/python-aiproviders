@@ -65,7 +65,7 @@ These rules must always be followed.
 
 ## Project Overview (INFORMATIONAL)
 
-**aiproviders** is a Python library for AI provider management. It provides a unified interface to multiple AI providers (OpenAI, Anthropic, Google, Mistral, Meta, Scaleway, etc.) using ProviderKit for provider management.
+**aiproviders** is a Python library for AI provider management. It provides a unified interface to multiple AI providers (OpenAI, Anthropic, Google, Mistral, Groq, Grok, DeepSeek, Bedrock, Meta, Scaleway, etc.) using ProviderKit for provider management.
 
 ### Core Functionality
 
@@ -87,7 +87,7 @@ These rules must always be followed.
 
 ### Supported Providers
 
-OpenAI, Anthropic, Google, Mistral, Meta, Scaleway
+OpenAI, Anthropic, Google, Mistral, Groq, Grok, DeepSeek, Bedrock, Meta, Scaleway
 
 ---
 
@@ -116,7 +116,6 @@ python-aiproviders/
 │   └── cli.py               # CLI interface
 ├── tests/                   # Test suite
 ├── docs/                    # Documentation
-├── service.py               # Main service entry point
 └── pyproject.toml           # Project configuration
 ```
 
@@ -133,9 +132,9 @@ python-aiproviders/
 
 ## Command Execution (ABSOLUTE)
 
-- **Always use**: `./service.py dev <command>` or `python dev.py <command>`
-- **Always use**: `./service.py quality <command>` or `python quality.py <command>`
-- Never execute commands directly without going through these entry points
+- Run tests with `python -m pytest`
+- Run lint with `python -m ruff check .`
+- Install the package with `python -m pip install -e .`
 
 ---
 

@@ -24,16 +24,9 @@ jobs:
         run: |
           python -m pip install -e ./python-aiproviders -e ./django-aiproviders pytest pytest-django "Django==5.2.*"
           python -m pip check
-      - name: Django system check (non-blocking during adoption)
-        id: django
-        continue-on-error: true
+      - name: Django system check
         working-directory: django-aiproviders
         run: python manage.py check
-      - name: Report Django check
-        if: steps.django.outcome == 'failure'
-        run: |
-          echo "::warning::The Django check failed; see the check step."
-          echo "Django check failed and is temporarily non-blocking." >> "$GITHUB_STEP_SUMMARY"
       - name: Run Python tests
         working-directory: python-aiproviders
         run: |
@@ -54,7 +47,7 @@ jobs:
           fi
 
   lint:
-    name: Lint (non-blocking during adoption)
+    name: Lint
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -65,14 +58,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install ruff==0.15.18
       - name: Ruff
-        id: lint
-        continue-on-error: true
         run: python -m ruff check .
-      - name: Report lint findings
-        if: steps.lint.outcome == 'failure'
-        run: |
-          echo "::warning::Ruff reported findings; see the lint step."
-          echo "Ruff is temporarily non-blocking." >> "$GITHUB_STEP_SUMMARY"
 
   security:
     name: Security ${{ matrix.package }}
@@ -84,7 +70,7 @@ jobs:
       matrix:
         include:
           - package: python-aiproviders
-            advisory: true
+            advisory: false
           - package: django-aiproviders
             advisory: false
     steps:
@@ -146,7 +132,6 @@ jobs:
   install-wheels:
     name: Install built wheels in a clean environment
     needs: build
-    continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -189,6 +174,42 @@ jobs:
           if sorted(names) != ['aiproviders', 'django-aiproviders']:
               raise SystemExit(f"Unexpected wheel distributions: {names}")
           PY
+          python - "${wheels[@]}" <<'PY'
+          import sys
+          from zipfile import ZipFile
+
+          from email.parser import BytesParser
+
+          json_files = []
+          for wheel in sys.argv[1:]:
+              with ZipFile(wheel) as archive:
+                  metadata = [
+                      name
+                      for name in archive.namelist()
+                      if name.endswith(".dist-info/METADATA")
+                  ]
+                  dist_name = BytesParser().parsebytes(archive.read(metadata[0]))["Name"]
+                  if dist_name != "aiproviders":
+                      continue
+                  json_files = [
+                      name
+                      for name in archive.namelist()
+                      if name.startswith("aiproviders/providers/")
+                      and name.endswith(".json")
+                  ]
+          if len(json_files) < 30:
+              raise SystemExit(
+                  f"Expected packaged provider JSON assets, found {len(json_files)}"
+              )
+          required = {
+              "aiproviders/providers/actions/planner.json",
+              "aiproviders/providers/formats/json.json",
+              "aiproviders/providers/schemas/classify.schema.json",
+          }
+          missing = required - set(json_files)
+          if missing:
+              raise SystemExit(f"Wheel is missing JSON assets: {sorted(missing)}")
+          PY
           python -m venv "$RUNNER_TEMP/wheel-test"
           unset PYTHONPATH
           cd "$RUNNER_TEMP"
@@ -216,6 +237,11 @@ jobs:
               if files is None or location not in {Path(dist.locate_file(file)).resolve() for file in files}:
                   raise SystemExit(f"{module_name} was not imported from the installed {name} wheel: {location}")
               print(f"{name} {dist.version}: {location}")
+
+          from aiproviders.providers.openai import OpenAIProvider
+          provider = OpenAIProvider()
+          assert "system" in provider.get_action("planner")
+          assert provider.get_schema("classify")["properties"]["classify"]
           PY
 
   maintainability:

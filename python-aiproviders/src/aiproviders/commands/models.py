@@ -9,7 +9,6 @@ from providerkit.commands.provider import _PROVIDER_COMMAND_CONFIG
 
 from aiproviders.helpers import get_models
 
-
 _ARG_CONFIG = {
     **_PROVIDER_COMMAND_CONFIG,
 }

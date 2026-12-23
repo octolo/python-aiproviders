@@ -1,6 +1,6 @@
 from django import forms
-
 from django_aiproviders.models import Handle
+
 
 class TestForm(forms.ModelForm):
     class Meta:

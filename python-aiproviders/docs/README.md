@@ -11,8 +11,8 @@ For detailed information, refer to:
 
 ### Quick Reference
 
-- Use `./service.py dev <command>` or `python dev.py <command>` for project tooling
-- Use `./service.py quality <command>` or `python quality.py <command>` for quality checks
+- Use `python -m pytest` for tests and `python -m ruff check .` for lint
+- Use `python -m pip install -e .` from this package directory for local development
 - Maintain clean module organization and separation of concerns
 - Default to English for all code artifacts
 - Follow Python best practices and quality standards

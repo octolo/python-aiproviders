@@ -1,6 +1,6 @@
 ## Project Purpose
 
-**aiproviders** is a Python library for AI provider management. It provides a unified interface to multiple AI providers (OpenAI, Anthropic, Google, Mistral, Meta, Scaleway, etc.) using ProviderKit for provider management.
+**aiproviders** is a Python library for AI provider management. It provides a unified interface to multiple AI providers (OpenAI, Anthropic, Google, Mistral, Groq, Grok, DeepSeek, Bedrock, Meta, Scaleway, etc.) using ProviderKit for provider management.
 
 ### Core Functionality
 
@@ -44,12 +44,19 @@ Providers implement services such as:
 
 ### Supported Providers
 
+Implemented:
+
 - **OpenAI** – GPT models
+- **Scaleway** – Generative APIs (Llama, Mistral, Qwen, Pixtral, etc.)
 - **Anthropic** – Claude models
 - **Google** – Gemini models
 - **Mistral** – Mistral models
+- **Groq** – Groq-hosted models
+- **Grok** – xAI Grok models
+- **DeepSeek** – DeepSeek models
+- **AWS Bedrock** – Amazon Bedrock models
 - **Meta** – Llama models
-- **Scaleway** – Generative APIs (Llama, Mistral, Qwen, Pixtral, etc.)
+- **Llama** – local GGUF files through llama.cpp, installed separately
 
 ### Use Cases
 

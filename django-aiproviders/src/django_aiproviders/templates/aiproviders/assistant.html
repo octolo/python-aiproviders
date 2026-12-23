@@ -6,10 +6,15 @@
     {% load static %}
     <link rel="stylesheet" href="{% static 'css/aiproviders.css' %}">
     <link rel="stylesheet" href="{% static 'css/aiproviders-widget.css' %}">
-    <script>window.AIPROVIDERS_WIDGET_URL = "{% url 'aiproviders_widget' %}"; window.AIPROVIDERS_PROMPT_URL = "{% url 'aiproviders_prompt' %}";</script>
+    <script>
+      window.AIPROVIDERS_WIDGET_URL = "{% url 'aiproviders_widget' %}";
+      window.AIPROVIDERS_PROMPT_URL = "{% url 'aiproviders_prompt' %}";
+      window.AIPROVIDERS_ICON_URL = "{% static 'img/ai-icon.svg' %}";
+    </script>
     <script src="{% static 'js/aiproviders.js' %}"></script>
 </head>
 <body>
+    {% csrf_token %}
     <div class="aiproviders-assistant">
         <div class="aiproviders-menu">
             <div class="aiproviders-menu-items">
@@ -22,37 +27,12 @@
                     Rechercher
                 </div>
             </div>
-            <hr>
-            <small>Historique</small>
-            <div class="aiproviders-history">
-                <div class="aiproviders-history-item">
-                    <span class="aiproviders-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg></span>
-                    <span class="aiproviders-history-content">
-                        <span>Discussion 1</span>
-                        <small>2026-02-25 10:00</small>
-                    </span>
-                </div>
-                <div class="aiproviders-history-item">
-                    <span class="aiproviders-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg></span>
-                    <span class="aiproviders-history-content">
-                        <span>Discussion 2</span>
-                        <small>2026-02-25 10:00</small>
-                    </span>
-                </div>
-                <div class="aiproviders-history-item">
-                    <span class="aiproviders-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg></span>
-                    <span class="aiproviders-history-content">
-                        <span>Discussion 3</span>
-                        <small>2026-02-25 10:00</small>
-                    </span>
-                </div>
-            </div>
         </div>
         <div class="aiproviders-active">
-
             <div class="aiproviders-active-widget">
                 {% include "aiproviders/widget.html" %}
             </div>
+            <textarea id="assistant-input" name="assistant-input" placeholder="Ask me anything..."></textarea>
         </div>
     </div>
 </body>

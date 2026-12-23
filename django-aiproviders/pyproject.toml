@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-aiproviders"
-version = "0.1.0"
+version = "0.2.0"
 description = "Django integration for AI provider management. Provides Django models and admin for the aiproviders library."
 readme = "README.md"
 authors = [{ name = "Octolo", email = "dev@octolo.tech" }]
@@ -28,6 +28,7 @@ classifiers = [
   "Framework :: Django :: 4.1",
   "Framework :: Django :: 4.2",
   "Framework :: Django :: 5.0",
+  "Framework :: Django :: 5.2",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
@@ -36,8 +37,8 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "Django>=3.2",
-    "aiproviders>=0.1.0",
+    "Django>=4.2",
+    "aiproviders>=0.2.0",
     "django-boosted>=0.1.0",
     "django-providerkit>=0.1.0",
     "django-virtualqueryset>=0.1.0",
@@ -50,7 +51,7 @@ Documentation = "https://github.com/hicinformatic/python-aiproviders/tree/main/d
 Issues = "https://github.com/hicinformatic/python-aiproviders/issues"
 
 [tool.setuptools]
-license-files = ["../LICENSE"]
+license-files = ["LICENSE"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

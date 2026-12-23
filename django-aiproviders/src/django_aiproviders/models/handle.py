@@ -2,7 +2,6 @@
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
-
 from django_providerkit.fields import ProviderField
 
 
@@ -14,15 +13,20 @@ class Handle(models.Model):
         help_text=_("Instruction or prompt sent to the AI provider"),
     )
     conversation = models.TextField(
+        blank=True,
+        default="",
         verbose_name=_("Conversation"),
         help_text=_("Conversation with the AI provider"),
     )
     context = models.JSONField(
+        blank=True,
+        default=dict,
         verbose_name=_("Context"),
         help_text=_("Context sent to the AI provider"),
     )
     provider = ProviderField(
         package_name="aiproviders",
+        blank=True,
     )
     model_name = models.CharField(
         max_length=255,
@@ -56,7 +60,9 @@ class Handle(models.Model):
         ordering = ["-created_at"]
 
     def __str__(self) -> str:
-        return f"{self.provider}/{self.model_name} - {self.question[:50]}..."
+        text = self.instruction or ""
+        suffix = "..." if len(text) > 50 else ""
+        return f"{self.provider}/{self.model_name} - {text[:50]}{suffix}"
 
     @property
     def total_tokens(self) -> int:

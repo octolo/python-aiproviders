@@ -2,11 +2,13 @@
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
-
+from django_providerkit.models.define import (
+    define_provider_fields,
+    define_service_fields,
+)
 from virtualqueryset.models import VirtualModel
-from django_providerkit.models.define import define_provider_fields, define_service_fields
-from django_providerkit.managers import BaseProviderManager
 
+from django_aiproviders.managers.provider import ProviderManager
 
 services = ["prompt", "classify", "generate"]
 
@@ -23,7 +25,7 @@ class AIProviderModel(VirtualModel):
         primary_key=True,
     )
 
-    objects = BaseProviderManager(package_name="aiproviders")
+    objects = ProviderManager(package_name="aiproviders")
 
     class Meta:
         managed = False

@@ -2,7 +2,7 @@
 
 ### General Rules
 
-- Execute project tooling through `python dev.py <command>` or `./service.py dev <command>`.
+- Run tests with `python -m pytest` from `python-aiproviders/`.
 - Default to English for all code artifacts (comments, docstrings, logging, error strings, documentation snippets, etc.).
 - Keep comments minimal and only when they clarify non-obvious logic.
 - Add comments only when they resolve likely ambiguity or uncertainty.

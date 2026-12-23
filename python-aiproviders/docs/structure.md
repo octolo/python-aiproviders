@@ -17,20 +17,30 @@ python-aiproviders/
 │       │   │   └── generate.json
 │       │   ├── formats/       # Output type configs (json, html, text, xml, csv)
 │       │   └── schemas/       # JSON schemas for structured output
+│       │   ├── chat.py        # Shared structured chat helpers
+│       │   ├── http.py        # JSON HTTP helper
+│       │   ├── openai_compat.py  # OpenAI-compatible mixin
 │       │   ├── openai.py      # OpenAI provider
 │       │   ├── anthropic.py   # Anthropic provider
 │       │   ├── google.py      # Google provider
 │       │   ├── mistral.py     # Mistral provider
+│       │   ├── groq.py        # Groq provider
+│       │   ├── grok.py        # Grok provider
+│       │   ├── deepseek.py    # DeepSeek provider
+│       │   ├── bedrock.py     # AWS Bedrock provider
+│       │   ├── llama.py       # Local GGUF provider
 │       │   ├── meta.py        # Meta provider
 │       │   └── scaleway.py    # Scaleway provider
 │       ├── commands/          # CLI commands
 │       │   ├── __init__.py
-│       │   └── prompt.py      # Prompt command
-│       ├── helpers.py         # get_ai_providers, handle, etc.
+│       │   ├── prompt.py      # Prompt command
+│       │   ├── models.py      # List models
+│       │   └── llama.py       # Install local GGUF models
+│       ├── helpers.py         # get_ai_providers, prompt, etc.
 │       ├── cli.py             # CLI interface
 │       └── __main__.py        # Entry point for package execution
+├── tests/                     # pytest suite
 ├── docs/                      # Documentation
-├── service.py                 # Service entry point script
 ├── pyproject.toml             # Project configuration
 └── README.md
 ```

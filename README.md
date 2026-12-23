@@ -5,20 +5,19 @@ Monorepo contenant **aiproviders** (bibliothèque Python pour les fournisseurs I
 ## CI
 
 CI checks the Python 3.12 / Django 5.2 installation, package builds, Ruff,
-Bandit, and Python package dependency advisories. The Django check, Ruff, and
-Python Bandit findings are temporarily non-blocking; there are no automated
-tests yet. The Django dependency audit is not yet available because the local
+Bandit, Python package dependency advisories, wheel installation, and the pytest
+suites. The Django dependency audit is not yet available because the local
 Python package is unpublished.
 
 ## Packages
 
 ### aiproviders — `python-aiproviders/`
 
-Bibliothèque Python pour la gestion des fournisseurs d'IA. Interface unifiée vers plusieurs providers (OpenAI, Anthropic, Google, Mistral, Meta, Scaleway) via ProviderKit.
+Bibliothèque Python pour la gestion des fournisseurs d'IA. Interface unifiée vers plusieurs providers (OpenAI, Anthropic, Google, Mistral, Groq, Grok, DeepSeek, Bedrock, Meta, Scaleway) via ProviderKit.
 
-- **Providers** : OpenAI, Anthropic, Google Gemini, Mistral, Meta Llama, Scaleway
+- **Providers** : OpenAI, Scaleway, Anthropic, Google, Mistral, Groq, Grok, DeepSeek, AWS Bedrock, Meta et Llama local (GGUF)
 - **Services** : prompt, generate, classify, run_llm_provider
-- **CLI** : `aiproviders prompt --instruction "..."`, `aiproviders provider --list`
+- **CLI** : `aiproviders prompt --instruction "..."`, `aiproviders prompt --instruction "..." --chat`, `aiproviders models`, `aiproviders provider --list`
 
 📁 Détails : [python-aiproviders/README.md](python-aiproviders/README.md) | Docs : [python-aiproviders/docs/](python-aiproviders/docs/)
 
@@ -39,13 +38,9 @@ aiproviders/
 
 ## Développement
 
-Chaque package a son propre `service.py` :
-
 ```bash
-# Dans python-aiproviders/ ou django-aiproviders/
-./service.py dev install-dev
-./service.py dev test
-./service.py quality lint
+python -m pip install -e ./python-aiproviders -e ./django-aiproviders pytest pytest-django
+python -m pytest python-aiproviders/tests django-aiproviders/tests
 ```
 
 ## Licence
@@ -55,8 +50,7 @@ MIT
 ## CI packaging check
 
 CI also installs the built wheel(s) in a clean environment and checks their
-dependencies and imports without publishing. This installation check is
-non-blocking during the initial rollout.
+dependencies, imports, and packaged JSON assets without publishing.
 
 ## Local audit
 
@@ -70,8 +64,8 @@ make audit
 
 Use the activated environment's Python, or pass `make audit PYTHON=/path/to/python`.
 On systems without Make, run `python scripts/audit.py` directly. Git is required;
-the geoaddress widget tests also require Node.js. The audit reports missing test
+The audit reports missing test
 suites and runs all available checks even when earlier checks fail.
 Xenon checks the absolute C, module B, and average A complexity thresholds. Existing
 lint, typing, security, dependency, or test findings can make the audit fail.
-CI also runs this audit as a non-blocking job and separately reports Radon maintainability without imposing a threshold.
+CI also runs this audit as a separate job and reports Radon maintainability without imposing a threshold.

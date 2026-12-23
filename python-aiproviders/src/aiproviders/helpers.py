@@ -2,6 +2,7 @@ from typing import Any, cast
 
 from providerkit.helpers import call_providers, get_providers
 
+from .fallback import prompt_first
 from .providers import AIProviderBase
 
 
@@ -23,7 +24,14 @@ def get_ai_provider(attribute_search: dict[str, Any], *args: Any, **kwargs: Any)
 
 
 def prompt(instruction: str, *args: Any, **kwargs: Any) -> Any:
-    """Run prompt (agent loop) using AI providers."""
+    """Run prompt (agent loop) using AI providers.
+
+    ``first=True`` keeps one agent loop and retries each LLM call on the next
+    provider when the current one raises, including ``NoTokenError``.
+    """
+    first = kwargs.pop("first", False)
+    if first:
+        return prompt_first(instruction, *args, **kwargs)
     return call_providers(
         *args,
         command="prompt",
