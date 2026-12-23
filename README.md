@@ -7,7 +7,8 @@ Monorepo contenant **aiproviders** (bibliothèque Python pour les fournisseurs I
 CI checks the Python 3.12 / Django 5.2 installation, package builds, Ruff,
 Bandit, Python package dependency advisories, wheel installation, and the pytest
 suites. The Django dependency audit is not yet available because the local
-Python package is unpublished.
+Python package is unpublished. A `v*` tag publishes both packages to PyPI;
+tags containing `rc` publish to TestPyPI.
 
 ## Packages
 
@@ -50,7 +51,8 @@ MIT
 ## CI packaging check
 
 CI also installs the built wheel(s) in a clean environment and checks their
-dependencies, imports, and packaged JSON assets without publishing.
+dependencies, imports, and packaged JSON assets. Publication happens only from
+the Release workflow.
 
 ## Local audit
 

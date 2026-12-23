@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build ${{ matrix.package_name }}
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package_name: python-aiproviders
+            working_directory: python-aiproviders
+            packages_dir: python-aiproviders/dist/
+          - package_name: django-aiproviders
+            working_directory: django-aiproviders
+            packages_dir: django-aiproviders/dist/
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify the tag matches both packages
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          versions = {}
+          for path in (
+              Path("python-aiproviders/pyproject.toml"),
+              Path("django-aiproviders/pyproject.toml"),
+          ):
+              versions[path.parent.name] = tomllib.loads(path.read_text())["project"]["version"]
+          mismatches = {
+              name: version for name, version in versions.items() if version != tag
+          }
+          if mismatches:
+              raise SystemExit(f"Tag {tag} does not match package versions: {mismatches}")
+          print(f"Tag {tag} matches both packages")
+          PY
+
+      - name: Build distributions
+        working-directory: ${{ matrix.working_directory }}
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.package_name }}" = "django-aiproviders" ]; then
+            python -m pip install "Django==5.2.*"
+            python -m pip install -e ../python-aiproviders
+          fi
+          python -m pip install build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package_name }}-distributions
+          path: ${{ matrix.packages_dir }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish ${{ matrix.package_name }} to ${{ matrix.repository }}
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package_name: python-aiproviders
+            packages_dir: python-aiproviders/dist/
+            repository: testpypi
+            repository_url: https://test.pypi.org/legacy/
+          - package_name: python-aiproviders
+            packages_dir: python-aiproviders/dist/
+            repository: pypi
+            repository_url: ""
+          - package_name: django-aiproviders
+            packages_dir: django-aiproviders/dist/
+            repository: testpypi
+            repository_url: https://test.pypi.org/legacy/
+          - package_name: django-aiproviders
+            packages_dir: django-aiproviders/dist/
+            repository: pypi
+            repository_url: ""
+
+    steps:
+      - name: Download distributions
+        if: ${{ (matrix.repository == 'testpypi' && contains(github.ref_name, 'rc')) || (matrix.repository == 'pypi' && !contains(github.ref_name, 'rc')) }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.package_name }}-distributions
+          path: ${{ matrix.packages_dir }}
+
+      - name: Generate artifact attestation
+        if: ${{ (matrix.repository == 'testpypi' && contains(github.ref_name, 'rc')) || (matrix.repository == 'pypi' && !contains(github.ref_name, 'rc')) }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ matrix.packages_dir }}*
+
+      - name: Publish to TestPyPI
+        if: ${{ matrix.repository == 'testpypi' && contains(github.ref_name, 'rc') }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: ${{ matrix.repository_url }}
+          packages-dir: ${{ matrix.packages_dir }}
+
+      - name: Publish to PyPI
+        if: ${{ matrix.repository == 'pypi' && !contains(github.ref_name, 'rc') }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: ${{ matrix.packages_dir }}
