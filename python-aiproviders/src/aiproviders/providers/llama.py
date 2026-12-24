@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -68,9 +69,13 @@ class LlamaProvider(StructuredChatMixin, AIProviderBase):
         "REPEAT_PENALTY",
         "CHAT_FORMAT",
         "HF_TOKEN",
+        "MODEL_LIGHT",
+        "MODEL_BALANCED",
+        "MODEL_HEAVY",
     ]
     config_prefix = "LLAMA"
-    models = {
+    supported_formats = ["text"]
+    model_tiers = {
         "light": "SmolLM2-135M-Instruct",
         "balanced": "SmolLM2-135M-Instruct",
         "heavy": "Qwen3-0.6B",
@@ -88,6 +93,33 @@ class LlamaProvider(StructuredChatMixin, AIProviderBase):
         "CHAT_FORMAT": "",
         "HF_TOKEN": "",
     }
+
+    @property
+    def available_formats(self) -> list[str]:
+        return list(self.supported_formats)
+
+    def capabilities(self) -> frozenset[str]:
+        return frozenset({"chat", "structured_json"})
+
+    def context_window_for(self, model_id: str) -> int | None:
+        return self._int_option("N_CTX", 4096)
+
+    def max_output_tokens_for(self, model_id: str) -> int | None:
+        return self._int_option("MAX_TOKENS", 256)
+
+    def get_model_spec(self, model_id: str | None = None):
+        spec = super().get_model_spec(model_id)
+        resolved = spec.model_id
+        spec.available = (
+            self._gguf_available(resolved) or resolved == self.default_model
+        )
+        spec.price = {
+            "version": "local",
+            "currency": "USD",
+            "input_per_million": 0.0,
+            "output_per_million": 0.0,
+        }
+        return spec
 
     def models_dir(self) -> Path:
         """Directory where downloaded GGUF files are stored."""
@@ -254,9 +286,61 @@ class LlamaProvider(StructuredChatMixin, AIProviderBase):
         configured = str(self._get_config_or_env("DEFAULT_MODEL") or "")
         if configured:
             return configured
-        if self.models.get("balanced"):
-            return self.models["balanced"]
+        mapped = self.get_model_tiers().get("balanced")
+        if mapped:
+            return mapped
         return self._default_model_fallback
+
+    def model_for(self, tier: str = "balanced") -> str:
+        """Return a GGUF that can actually be loaded for *tier*."""
+        resolved = tier if tier in {"light", "balanced", "heavy"} else "balanced"
+        override = self._get_config_or_env(f"MODEL_{resolved.upper()}")
+        mapped = str(override or self.get_model_tiers().get(resolved) or "")
+        if mapped and self._gguf_available(mapped):
+            return mapped
+        selected = self.default_model
+        if selected:
+            return selected
+        return mapped or super().model_for(tier)
+
+    def _gguf_available(self, name: str) -> bool:
+        path = self._gguf_path(name)
+        return path is not None and path.is_file()
+
+    def _gguf_path(self, name: str) -> Path | None:
+        if not name:
+            return None
+        raw = Path(name)
+        if raw.suffix.lower() == ".gguf" and raw.is_file():
+            return raw
+        catalog = self.gguf_models()
+        spec = catalog.get(name)
+        directory = self.models_dir()
+        if spec:
+            candidate = directory / spec["filename"]
+            if candidate.is_file():
+                return candidate
+        filename = directory / name
+        if filename.is_file():
+            return filename
+        configured = self._configured_model_path()
+        if configured:
+            path = Path(configured)
+            if path.is_file() and (path.name == name or path.stem == name):
+                return path
+        return None
+
+    def _select_gguf(self, name: str) -> None:
+        path = self._gguf_path(name)
+        if path is None:
+            if self._configured_model_path():
+                return
+            raise FileNotFoundError(f"GGUF model not found: {name}")
+        current = self._configured_model_path()
+        if current and Path(current) == path:
+            return
+        self.configure({"MODEL_PATH": str(path)})
+        self._drop_engine()
 
     def _preferred_model(self, models: list[dict[str, Any]]) -> str:
         configured = self._configured_model_path()
@@ -271,6 +355,12 @@ class LlamaProvider(StructuredChatMixin, AIProviderBase):
     def _chat_completion(
         self, name: str, schema_name: str | None = None, **kwargs: Any
     ) -> dict[str, Any]:
+        output_type = str(kwargs.get("output_type", "json") or "json")
+        if name not in _JSON_ACTIONS and output_type != "text":
+            raise ValueError(
+                f"Format {output_type} is not supported by llama for {name}. "
+                "Use output_type='text'."
+            )
         if name not in _JSON_ACTIONS:
             kwargs["output_type"] = "text"
             kwargs.pop("schema", None)
@@ -282,16 +372,21 @@ class LlamaProvider(StructuredChatMixin, AIProviderBase):
         *,
         json_schema: dict[str, Any] | None = None,
         schema_name: str = "Response",
+        model: str | None = None,
+        max_output_tokens: int | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         kwargs: dict[str, Any] = {
             "messages": messages,
             "temperature": 0.0,
-            "max_tokens": self._int_option("MAX_TOKENS", 256),
+            "max_tokens": max_output_tokens or self._int_option("MAX_TOKENS", 256),
             "repeat_penalty": self._float_option("REPEAT_PENALTY", 1.15),
         }
         if json_schema:
             kwargs["response_format"] = {"type": "json_object"}
-        response = self._engine().create_chat_completion(**kwargs)
+        with self._llama_lock():
+            if model:
+                self._select_gguf(model)
+            response = self._engine().create_chat_completion(**kwargs)
         content = _readable_completion(
             response["choices"][0]["message"].get("content") or ""
         )
@@ -367,6 +462,13 @@ class LlamaProvider(StructuredChatMixin, AIProviderBase):
         if raw is None or str(raw).strip() == "":
             return default
         return float(raw)
+
+    def _llama_lock(self) -> threading.Lock:
+        lock = getattr(self, "_engine_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._engine_lock = lock
+        return lock
 
     def _drop_engine(self) -> None:
         self._llama_model = None

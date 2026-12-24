@@ -9,13 +9,13 @@ class GrokProvider(OpenAICompatMixin, AIProviderBase):
     display_name = "Grok"
     description = "Grok is a provider of AI services."
     required_packages = ["openai"]
-    config_keys = ["API_KEY", "BASE_URL"]
+    config_keys = ["API_KEY", "BASE_URL", "MODEL_LIGHT", "MODEL_BALANCED", "MODEL_HEAVY"]
     config_prefix = "GROK"
     config_defaults = {
         "BASE_URL": "https://api.x.ai/v1",
     }
     model_ids = ["grok-4", "grok-3"]
-    models = {
+    model_tiers = {
         "light": "grok-3",
         "balanced": "grok-4",
         "heavy": "grok-4",

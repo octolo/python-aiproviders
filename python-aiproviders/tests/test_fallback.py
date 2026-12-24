@@ -102,3 +102,174 @@ def test_first_retries_planner_when_the_first_provider_has_no_token(monkeypatch)
         ("scaleway", "chat"),
     ]
     assert results[0]["result"]["result"]["content"] == "bonjour"
+
+
+def test_first_does_not_retry_or_mask_a_programming_error(monkeypatch):
+    openai = OpenAIProvider()
+    scaleway = ScalewayProvider()
+    calls: list[str] = []
+
+    def openai_run(payload):
+        calls.append("openai")
+        raise ValueError("Unknown intent: broken")
+
+    def scaleway_run(payload):
+        calls.append("scaleway")
+        return {"content": "should not run", "result": "should not run"}
+
+    monkeypatch.setattr(openai, "run_llm_provider", openai_run)
+    monkeypatch.setattr(scaleway, "run_llm_provider", scaleway_run)
+    monkeypatch.setattr(
+        "aiproviders.fallback.get_providers",
+        lambda **kwargs: [openai, scaleway],
+    )
+
+    with pytest.raises(ValueError, match="Unknown intent"):
+        prompt("extract facts", first=True)
+
+    assert calls == ["openai"]
+
+
+def test_first_retries_only_recoverable_provider_errors(monkeypatch):
+    openai = OpenAIProvider()
+    scaleway = ScalewayProvider()
+    calls: list[str] = []
+
+    def openai_run(payload):
+        calls.append("openai")
+        raise TimeoutError("provider timed out")
+
+    def scaleway_run(payload):
+        calls.append("scaleway")
+        if payload["type"] == "planner":
+            return {"intent": "chat", "format": "text", "confidence": 1.0}
+        return {"content": "ok", "result": "ok"}
+
+    monkeypatch.setattr(openai, "run_llm_provider", openai_run)
+    monkeypatch.setattr(scaleway, "run_llm_provider", scaleway_run)
+    monkeypatch.setattr(
+        "aiproviders.fallback.get_providers",
+        lambda **kwargs: [openai, scaleway],
+    )
+
+    results = prompt("Dis bonjour", first=True)
+    assert calls[0] == "openai"
+    assert "scaleway" in calls
+    assert results[0]["result"]["result"]["content"] == "ok"
+
+
+def test_first_honors_an_explicit_provider_allowlist(monkeypatch):
+    openai = OpenAIProvider()
+    scaleway = ScalewayProvider()
+    calls: list[str] = []
+
+    def openai_run(payload):
+        calls.append("openai")
+        raise NoTokenError("openai: Missing API_KEY")
+
+    def scaleway_run(payload):
+        calls.append("scaleway")
+        if payload["type"] == "planner":
+            return {"intent": "chat", "format": "text", "confidence": 1.0}
+        return {"content": "ok", "result": "ok"}
+
+    monkeypatch.setattr(openai, "run_llm_provider", openai_run)
+    monkeypatch.setattr(scaleway, "run_llm_provider", scaleway_run)
+    monkeypatch.setattr(
+        "aiproviders.fallback.get_providers",
+        lambda **kwargs: [openai, scaleway],
+    )
+
+    results = prompt(
+        "Dis bonjour",
+        first=True,
+        allowed_providers=["scaleway"],
+    )
+    assert calls == ["scaleway", "scaleway"]
+    assert "openai" not in calls
+    assert results[0]["name"] == "scaleway"
+
+
+def test_allowlist_does_not_widen_when_the_allowed_provider_fails(monkeypatch):
+    openai = OpenAIProvider()
+    scaleway = ScalewayProvider()
+    calls: list[str] = []
+
+    def openai_run(payload):
+        calls.append("openai")
+        return {"content": "nope", "result": "nope"}
+
+    def scaleway_run(payload):
+        calls.append("scaleway")
+        raise NoTokenError("scaleway: Missing API_KEY")
+
+    monkeypatch.setattr(openai, "run_llm_provider", openai_run)
+    monkeypatch.setattr(scaleway, "run_llm_provider", scaleway_run)
+    monkeypatch.setattr(
+        "aiproviders.fallback.get_providers",
+        lambda **kwargs: [openai, scaleway],
+    )
+
+    results = prompt(
+        "Dis bonjour",
+        first=True,
+        allowed_providers=["scaleway"],
+    )
+    assert calls == ["scaleway"]
+    assert "openai" not in calls
+    assert results[0]["error"]
+
+
+def test_allowlist_intersects_execution_and_environment(monkeypatch):
+    openai = OpenAIProvider()
+    scaleway = ScalewayProvider()
+    calls: list[str] = []
+
+    def openai_run(payload):
+        calls.append("openai")
+        raise NoTokenError("openai: Missing API_KEY")
+
+    def scaleway_run(payload):
+        calls.append("scaleway")
+        if payload["type"] == "planner":
+            return {"intent": "chat", "format": "text", "confidence": 1.0}
+        return {"content": "ok", "result": "ok"}
+
+    monkeypatch.setattr(openai, "run_llm_provider", openai_run)
+    monkeypatch.setattr(scaleway, "run_llm_provider", scaleway_run)
+    monkeypatch.setattr(
+        "aiproviders.fallback.get_providers",
+        lambda **kwargs: [openai, scaleway],
+    )
+    monkeypatch.setenv("AIPROVIDERS_ALLOWED_PROVIDERS", "openai,scaleway")
+
+    results = prompt(
+        "Dis bonjour",
+        first=True,
+        allowed_providers=["scaleway", "llama"],
+    )
+    assert "openai" not in calls
+    assert calls[0] == "scaleway"
+    assert results[0]["name"] == "scaleway"
+
+
+def test_empty_allowlist_intersection_does_not_call_any_provider(monkeypatch):
+    openai = OpenAIProvider()
+    scaleway = ScalewayProvider()
+    calls: list[str] = []
+
+    monkeypatch.setattr(
+        openai, "run_llm_provider", lambda payload: calls.append("openai")
+    )
+    monkeypatch.setattr(
+        scaleway, "run_llm_provider", lambda payload: calls.append("scaleway")
+    )
+    monkeypatch.setattr(
+        "aiproviders.fallback.get_providers",
+        lambda **kwargs: [openai, scaleway],
+    )
+    monkeypatch.setenv("AIPROVIDERS_ALLOWED_PROVIDERS", "openai")
+
+    with pytest.raises(NoTokenError, match="allow"):
+        prompt("Dis bonjour", first=True, allowed_providers=["scaleway"])
+    assert calls == []

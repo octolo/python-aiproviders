@@ -40,8 +40,26 @@ def test_staff_can_open_prompt_pages(staff_client):
 def test_prompt_html_query_link_is_valid(staff_client):
     response = staff_client.get(reverse("aiproviders_prompt"), {"q": "1+1"})
     assert response.status_code == 200
-    assert b'href="?q=1%2B1' in response.content or b"q=1%2B1" in response.content
+    assert b'method="post"' in response.content
+    assert b"1+1" in response.content
     assert b"hrla" not in response.content
+
+
+def test_extract_content_keeps_usage_from_direct_payload():
+    content, usage = _extract_content_and_usage(
+        {"content": "hello", "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3}}
+    )
+    assert content == "hello"
+    assert usage["total_tokens"] == 3
+
+    content, usage = _extract_content_and_usage(
+        {
+            "result": {"content": "hello", "result": "hello"},
+            "usage": {"input_tokens": 4, "output_tokens": 2, "total_tokens": 6},
+        }
+    )
+    assert content == "hello"
+    assert usage["total_tokens"] == 6
 
 
 def test_extract_content_reads_chat_result_and_message():
@@ -60,6 +78,44 @@ def test_extract_content_reads_chat_result_and_message():
 def test_handle_str_uses_instruction(db):
     handle = Handle(instruction="hello world", model_name="gpt-4.1")
     assert "hello world" in str(handle)
+
+
+def test_prompt_get_with_query_does_not_call_the_provider(staff_client, monkeypatch):
+    called = {"value": False}
+
+    def fake_prompt(*args, **kwargs):
+        called["value"] = True
+        return []
+
+    monkeypatch.setattr(prompt_views, "prompt_ai", fake_prompt)
+    response = staff_client.get(
+        reverse("aiproviders_prompt"),
+        {"q": "hello", "format": "json"},
+    )
+    assert response.status_code == 200
+    assert called["value"] is False
+    assert Handle.objects.count() == 0
+    payload = response.json()
+    assert payload["results"] == []
+    assert payload.get("deprecated")
+
+
+def test_prompt_post_rejects_invalid_payloads(staff_client):
+    url = reverse("aiproviders_prompt")
+    cases = [
+        ("not-json", "application/json", 400),
+        (json.dumps(["q"]), "application/json", 400),
+        (json.dumps({"q": 12}), "application/json", 400),
+        (json.dumps({"q": "hello", "bck": True}), "application/json", 400),
+        (json.dumps({"q": "hello", "conversation": "nope"}), "application/json", 400),
+        (json.dumps({"q": "x" * 9000}), "application/json", 400),
+    ]
+    for body, content_type, status in cases:
+        response = staff_client.post(url, data=body, content_type=content_type)
+        assert response.status_code == status
+        payload = response.json()
+        assert payload["error"]
+        assert Handle.objects.count() == 0
 
 
 def test_prompt_persists_handle_trace(staff_client, monkeypatch):
@@ -91,9 +147,10 @@ def test_prompt_persists_handle_trace(staff_client, monkeypatch):
             }
         ],
     )
-    response = staff_client.get(
+    response = staff_client.post(
         reverse("aiproviders_prompt"),
-        {"q": "hello", "format": "json"},
+        data=json.dumps({"q": "hello"}),
+        content_type="application/json",
     )
     assert response.status_code == 200
     handle = Handle.objects.get()
@@ -109,6 +166,7 @@ def test_provider_admin_test_form_runs_prompt(staff_client, monkeypatch):
 
     def fake_prompt(self, instruction, conversation=None, context=None, **kwargs):
         captured["instruction"] = instruction
+        captured["model"] = kwargs.get("model")
         return {
             "result": {"content": "pong"},
             "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
@@ -135,6 +193,8 @@ def test_provider_admin_test_form_runs_prompt(staff_client, monkeypatch):
     handle = Handle.objects.get()
     assert handle.instruction == "ping"
     assert captured["instruction"] == "ping"
+    assert captured["model"] == "gpt-4.1-mini"
+    assert handle.model_name == "gpt-4.1-mini"
     assert f"/admin/django_aiproviders/handle/{handle.pk}/change/" in post_response["Location"]
 
 

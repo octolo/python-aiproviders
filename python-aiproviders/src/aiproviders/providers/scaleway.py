@@ -10,7 +10,13 @@ class ScalewayProvider(OpenAICompatMixin, AIProviderBase):
     display_name = "Scaleway"
     description = "Scaleway is a provider of AI services."
     required_packages = ["openai"]
-    config_keys = ["API_SECRET_KEY", "BASE_URL"]
+    config_keys = [
+        "API_SECRET_KEY",
+        "BASE_URL",
+        "MODEL_LIGHT",
+        "MODEL_BALANCED",
+        "MODEL_HEAVY",
+    ]
     config_defaults = {
         "BASE_URL": "https://api.scaleway.ai/v1",
     }
@@ -39,7 +45,7 @@ class ScalewayProvider(OpenAICompatMixin, AIProviderBase):
         "created_at": "created",
     }
 
-    models = {
+    model_tiers = {
         "light": "llama-3.1-8b-instruct",
         "balanced": "mistral-small-3.2-24b-instruct-2506",
         "heavy": "qwen3-235b-a22b-instruct-2507",

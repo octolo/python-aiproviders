@@ -18,6 +18,12 @@ _ACTIONS = tuple(AIProviderBase.ai_actions)
 _FORMATS = ("text", "json", "html", "csv", "xml")
 
 
+def _format_cost(value: Any) -> str:
+    if value is None:
+        return "unknown"
+    return f"{float(value):.4f}"
+
+
 def _print_usage_recap(provider) -> None:
     """Print usage recap table (AI calls, input/output tokens, cost)."""
     usage = getattr(provider, "_usage", None) or {}
@@ -26,20 +32,24 @@ def _print_usage_recap(provider) -> None:
         return
     rows = []
     for i, s in enumerate(steps, 1):
-        rows.append({
-            "Appel": i,
-            "Action": s.get("intent", ""),
-            "Tokens entrant": s.get("input_tokens", 0),
-            "Tokens sortant": s.get("output_tokens", 0),
-            "Cost": f"{s.get('cost', 0):.4f}",
-        })
-    rows.append({
-        "Appel": "Total",
-        "Action": "",
-        "Tokens entrant": usage.get("input_tokens", 0),
-        "Tokens sortant": usage.get("output_tokens", 0),
-        "Cost": f"{usage.get('total_cost', 0):.4f}",
-    })
+        rows.append(
+            {
+                "Appel": i,
+                "Action": s.get("intent", ""),
+                "Tokens entrant": s.get("input_tokens", 0),
+                "Tokens sortant": s.get("output_tokens", 0),
+                "Cost": _format_cost(s.get("cost")),
+            }
+        )
+    rows.append(
+        {
+            "Appel": "Total",
+            "Action": "",
+            "Tokens entrant": usage.get("input_tokens", 0),
+            "Tokens sortant": usage.get("output_tokens", 0),
+            "Cost": _format_cost(usage.get("total_cost")),
+        }
+    )
     print_separator()
     print_header("AI calls summary")
     print_separator()
@@ -85,7 +95,9 @@ def _answer_text(value: Any) -> str:
     return str(value).strip()
 
 
-def _chosen_name(parsed: dict[str, Any], explicit: str, choices: tuple[str, ...]) -> str:
+def _chosen_name(
+    parsed: dict[str, Any], explicit: str, choices: tuple[str, ...]
+) -> str:
     flags = [name for name in choices if parsed.get(name)]
     if explicit and flags and explicit not in flags:
         names = ", ".join([explicit, *flags])
@@ -106,7 +118,12 @@ def _direct_call(parsed: dict[str, Any]) -> dict[str, str]:
     direct: dict[str, str] = {}
     if intent:
         direct["intent"] = intent
-        direct["output_type"] = output or "text"
+        if output:
+            direct["output_type"] = output
+        elif intent == "classify":
+            direct["output_type"] = "json"
+        else:
+            direct["output_type"] = "text"
     elif output:
         direct["output_type"] = output
     return direct
@@ -123,7 +140,9 @@ def _prompt_command(args: list[str]) -> bool:
         return False
     kwargs = {}
     attr = parsed.get("attr")
-    kwargs["attribute_search"] = attr.get("kwargs", {}) if isinstance(attr, dict) else {}
+    kwargs["attribute_search"] = (
+        attr.get("kwargs", {}) if isinstance(attr, dict) else {}
+    )
     output_format = parsed.get("format", "terminal")
     raw = parsed.get("raw", False)
     instruction = parsed.get("instruction") or parsed.get("query")
@@ -143,13 +162,19 @@ def _prompt_command(args: list[str]) -> bool:
         print_header(f"{name} - {time}s")
         print_separator()
         provider = pv["provider"]
+        payload = pv.get("result")
         if raw:
-            print(provider.response("prompt", raw=raw, output_format=output_format))
+            if payload is None:
+                payload = provider.response(
+                    "prompt", raw=raw, output_format=output_format
+                )
+            print(payload)
         else:
-            try:
-                payload = provider.get_service_result("prompt")
-            except (AttributeError, ValueError):
-                payload = None
+            if payload is None:
+                try:
+                    payload = provider.get_service_result("prompt")
+                except (AttributeError, ValueError):
+                    payload = None
             answer = _answer_text(payload)
             print(answer or provider.response("prompt", output_format=output_format))
         _print_usage_recap(provider)

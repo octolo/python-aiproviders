@@ -1,4 +1,5 @@
 var data_ignore = "data-aiproviders-ignore";
+var WIDGET_CONTEXT_FIELDS = ["name", "id", "placeholder", "type", "label"];
 var skipped_input_types = {
     password: true,
     hidden: true,
@@ -24,6 +25,50 @@ function escapeHtml(value) {
         .replace(/'/g, "&#39;");
 }
 
+var CONVERSATION_STORAGE_KEY = "aiproviders_conversation_id";
+
+function conversationUrl(conversationId, suffix) {
+    const base = window.AIPROVIDERS_CONVERSATIONS_URL || "";
+    if (!base) return "";
+    if (!conversationId) return base;
+    return base.replace(/\/?$/, "/") + conversationId + "/" + (suffix || "");
+}
+
+function loadConversationMessages(conversationId) {
+    const collected = [];
+    function page(afterSeq) {
+        const params = new URLSearchParams({ limit: "50" });
+        if (afterSeq) params.set("after_seq", String(afterSeq));
+        return fetch(conversationUrl(conversationId, "messages/") + "?" + params.toString(), {
+            credentials: "same-origin",
+        }).then(function (response) {
+            return response.ok ? response.json() : { messages: [] };
+        }).then(function (data) {
+            const batch = data.messages || [];
+            collected.push.apply(collected, batch);
+            if (batch.length === 50 && data.next_after_seq) {
+                return page(data.next_after_seq);
+            }
+            return collected;
+        });
+    }
+    return page(0);
+}
+
+function csrfHeaders() {
+    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
+    const csrf = (csrfEl && csrfEl.value) || (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || "";
+    return { "Content-Type": "application/json", "X-CSRFToken": csrf };
+}
+
+function renderHistory(overlay, messages) {
+    const historyEl = overlay.querySelector(".aiproviders-widget-history");
+    if (!historyEl) return;
+    historyEl.innerHTML = (messages || []).map(function (item) {
+        return "<div class=\"aiproviders-widget-history-item\"><strong>" + escapeHtml(item.role) + "</strong>: " + escapeHtml(item.content || "") + "</div>";
+    }).join("");
+}
+
 function closeWidget() {
     const overlay = document.getElementById("aiproviders-widget-overlay");
     if (overlay) {
@@ -46,14 +91,18 @@ function isSensitiveInput(inputEl) {
 function getInputContext(inputEl) {
     if (!inputEl || !(inputEl instanceof HTMLElement) || isSensitiveInput(inputEl)) return {};
     const labelEl = inputEl.id ? document.querySelector('label[for="' + CSS.escape(inputEl.id) + '"]') : null;
-    return {
+    const raw = {
         name: inputEl.getAttribute("name") || undefined,
         id: inputEl.id || undefined,
         placeholder: inputEl.getAttribute("placeholder") || undefined,
         type: (inputEl.getAttribute("type") || inputEl.tagName.toLowerCase()) || undefined,
-        value: inputEl.value || undefined,
         label: (labelEl && labelEl.textContent) ? labelEl.textContent.trim() : undefined,
     };
+    const context = {};
+    WIDGET_CONTEXT_FIELDS.forEach(function (field) {
+        if (raw[field]) context[field] = raw[field];
+    });
+    return context;
 }
 
 function showWidget(iconEl, inputEl) {
@@ -79,33 +128,62 @@ function showWidget(iconEl, inputEl) {
             const textarea = overlay.querySelector("#aiproviders-widget-textarea");
             if (textarea) textarea.focus();
             const form = overlay.querySelector(".aiproviders-widget-form");
-            let conversation = [];
-            let firstMsg = true;
+            let conversationId = sessionStorage.getItem(CONVERSATION_STORAGE_KEY) || "";
+            let turnCount = 0;
+            let sending = false;
+            const compareMode = Boolean(window.AIPROVIDERS_COMPARE_MODE);
             const inputContext = inputEl ? getInputContext(inputEl) : {};
+            if (conversationId) {
+                loadConversationMessages(conversationId)
+                    .then(function (messages) {
+                        renderHistory(overlay, messages);
+                        turnCount = messages.filter(function (item) { return item.role === "assistant"; }).length;
+                    })
+                    .catch(function () {});
+            }
             if (form) {
                 form.addEventListener("submit", function (e) {
                     e.preventDefault();
                     const q = (form.querySelector('[name="q"]') || textarea).value.trim();
-                    if (!q) return;
-                    const promptUrl = window.AIPROVIDERS_PROMPT_URL || (window.AIPROVIDERS_WIDGET_URL || "").replace(/widget\/?$/, "prompt/");
-                    if (!promptUrl) return;
+                    if (!q || sending) return;
+                    sending = true;
+                    const submitBtn = form.querySelector("button[type=submit]");
+                    if (submitBtn) submitBtn.disabled = true;
                     const responseEl = overlay.querySelector(".aiproviders-widget-response");
                     responseEl.textContent = "...";
-                    const body = JSON.stringify({ q: q, conversation: conversation, first: firstMsg, context: inputContext });
-                    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
-                    const csrf = (csrfEl && csrfEl.value) || (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || "";
-                    const headers = { "Content-Type": "application/json", "X-CSRFToken": csrf };
-                    fetch(promptUrl, { method: "POST", body: body, headers: headers, credentials: "same-origin" })
+                    const headers = csrfHeaders();
+                    const ensureConversation = conversationId
+                        ? Promise.resolve(conversationId)
+                        : fetch(conversationUrl(), {
+                            method: "POST",
+                            body: JSON.stringify({ title: "" }),
+                            headers: headers,
+                            credentials: "same-origin",
+                        }).then(r => r.json()).then(function (data) {
+                            conversationId = data.id || "";
+                            if (conversationId) sessionStorage.setItem(CONVERSATION_STORAGE_KEY, conversationId);
+                            return conversationId;
+                        });
+                    ensureConversation
+                        .then(function (id) {
+                            if (!id) throw new Error("conversation");
+                            return fetch(conversationUrl(id, "messages/"), {
+                                method: "POST",
+                                body: JSON.stringify({
+                                    content: q,
+                                    request_id: String(Date.now()) + "-" + Math.random().toString(16).slice(2),
+                                    first: !compareMode,
+                                    compare: compareMode,
+                                    context: inputContext,
+                                }),
+                                headers: headers,
+                                credentials: "same-origin",
+                            });
+                        })
                         .then(r => r.json())
                         .then(data => {
-                            const r = (data.results || [])[0];
-                            if (!r) {
-                                responseEl.textContent = "No response";
-                                return;
-                            }
-                            conversation.push({ role: "user", content: q });
-                            conversation.push({ role: "assistant", content: (r.content || "").toString() });
-                            firstMsg = false;
+                            const r = data || {};
+                            turnCount += 1;
                             let html = "<div class=\"aiproviders-widget-result\">";
                             if (r.error) {
                                 html += "<div class=\"aiproviders-widget-error\">" + escapeHtml(r.error) + "</div>";
@@ -117,7 +195,13 @@ function showWidget(iconEl, inputEl) {
                             }
                             html += "</div>";
                             responseEl.innerHTML = html;
-                            if (textarea) textarea.value = "";
+                            if (conversationId) {
+                                loadConversationMessages(conversationId)
+                                    .then(function (messages) { renderHistory(overlay, messages); });
+                            }
+                            if (textarea && !r.error) textarea.value = "";
+                            sending = false;
+                            if (submitBtn) submitBtn.disabled = false;
                             if (inputEl && r.content && !r.error && !isSensitiveInput(inputEl)) {
                                 let target = inputEl;
                                 if (!document.body.contains(inputEl)) {
@@ -126,8 +210,7 @@ function showWidget(iconEl, inputEl) {
                                     if (!target || !document.body.contains(target)) return;
                                 }
                                 const text = (r.content || "").toString();
-                                const isFirstResponse = conversation.length === 2;
-                                if (isFirstResponse) {
+                                if (turnCount === 1) {
                                     const start = target.selectionStart != null ? target.selectionStart : target.value.length;
                                     const end = target.selectionEnd != null ? target.selectionEnd : start;
                                     target.value = target.value.slice(0, start) + text + target.value.slice(end);
@@ -142,6 +225,8 @@ function showWidget(iconEl, inputEl) {
                         })
                         .catch(() => {
                             responseEl.textContent = "Erreur";
+                            sending = false;
+                            if (submitBtn) submitBtn.disabled = false;
                         });
                 });
             }

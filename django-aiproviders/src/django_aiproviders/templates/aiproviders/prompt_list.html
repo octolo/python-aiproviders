@@ -26,15 +26,18 @@
         <div class="prompt-header">
             <h1>{% trans "Prompt" %}</h1>
             <div>
-                {% if query or backend or first %}
-                <a href="?{% if query %}q={{ query|urlencode }}{% endif %}{% if backend %}{% if query %}&{% endif %}bck={{ backend|urlencode }}{% endif %}{% if first %}{% if query or backend %}&{% endif %}first=1{% endif %}&format=json">{% trans "View in JSON" %}</a>
-                {% else %}
                 <a href="?format=json">{% trans "View in JSON" %}</a>
-                {% endif %}
             </div>
         </div>
 
-        <form method="get" class="prompt-form">
+        <form method="post" class="prompt-form">
+            {% csrf_token %}
+            {% if get_deprecated %}
+            <p class="prompt-error">{% trans "GET no longer runs a prompt. Submit the form to create a run." %}</p>
+            {% endif %}
+            {% if error %}
+            <p class="prompt-error">{{ error }}</p>
+            {% endif %}
             <div class="prompt-form-row">
                 <div>
                     <label for="q">{% trans "Instruction" %}</label>

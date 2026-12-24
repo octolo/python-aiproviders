@@ -26,7 +26,16 @@ providers = get_ai_providers()
 
 # Run prompt task across providers
 results = prompt("Your instruction here", first=True)
+
+# Restrict fallback to an explicit allowlist
+results = prompt(
+    "Your instruction here",
+    first=True,
+    allowed_providers=["scaleway", "llama"],
+)
 ```
+
+`first=True` retries the next allowed provider only after a recoverable error (missing token, quota, timeout). Programming and input errors are not retried. `AIPROVIDERS_ALLOWED_PROVIDERS` can also set the allowlist; when both are present, the intersection is used.
 
 ## CLI
 
@@ -110,6 +119,8 @@ pip install boto3
 
 Set `BEDROCK_API_KEY`, or `BEDROCK_ACCESS_KEY_ID` and `BEDROCK_SECRET_ACCESS_KEY`. Standard `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_PROFILE`, and `AWS_BEARER_TOKEN_BEDROCK` are also accepted.
 
+A Bedrock API key is bound to that provider instance through a dedicated boto3 session. Two instances can use different keys in the same process. The provider no longer writes `AWS_BEARER_TOKEN_BEDROCK`. Cached clients are rebuilt when the region or credentials change.
+
 The Llama provider does not install llama.cpp. Install the binding yourself, then point the provider at a GGUF file:
 
 ```bash
@@ -128,6 +139,8 @@ llama.load(n_ctx=4096, n_gpu_layers=0)
 
 `load(engine=...)` accepts a `llama_cpp.Llama` instance you created yourself. `LLAMA_CHAT_FORMAT`, `LLAMA_N_THREADS`, and `LLAMA_HF_TOKEN` are optional.
 
+The local llama.cpp engine is not reentrant. Calls on one `LlamaProvider` instance are serialized. Use a separate instance, with its own loaded engine, for concurrent local generation.
+
 ## Services
 
 Providers implement services such as:
@@ -138,6 +151,40 @@ Providers implement services such as:
 - **generate** – Document generation with instruction, conversation, context
 - **get_models** – List models from the provider API
 
+`prompt()` keeps the historical dictionary (`result`, `steps`, `memory`, `usage`) and now also returns ordered `traces` for each LLM or tool call.
+
+Concurrent `prompt()` calls on the same provider instance keep independent usage, memory, and traces. A standalone `run_llm_provider()` call still writes usage on the instance. The local llama.cpp engine remains serialized per instance.
+
+Each cloud provider exposes `model_tiers` for `light` / `balanced` / `heavy`. `provider.models` and `get_models()` list discovered models. During the transition, `get_model_tiers()` still reads a legacy `models` dict if `model_tiers` is empty.
+
+Cloud providers report `total_cost: None` when the API does not return a real price. The local Llama provider reports `0.0` because it has no cloud invoice.
+
+Multi-provider routing inside one run is opt-in. `prompt(..., first=True)` still retries the next allowed provider after a recoverable error. To send planner, analysis, and generation to different providers, construct an `Agent` with a `Router` and an explicit allowlist:
+
+```python
+from aiproviders.agent import Agent
+from aiproviders.contracts import RunRequest
+from aiproviders.routing import Route, Router, RoutingPolicy
+
+policy = RoutingPolicy(
+    allowed_providers={"scaleway", "openai"},
+    routes={
+        "planner": Route(provider="scaleway", tier="light"),
+        "analyze": Route(provider="openai", tier="heavy"),
+        "generate": Route(provider="scaleway", tier="balanced"),
+    },
+)
+result = Agent(
+    scaleway,
+    router=Router([scaleway, openai], policy),
+    policy=policy,
+).run(RunRequest(instruction="Analyze then generate"))
+```
+
+A provider outside `allowed_providers` is never called. An explicit model is not replaced by a route. A strict `max_cost` budget refuses the next call when the accumulated cost is unknown.
+
+See [docs/COMPAT_0.2.x.md](docs/COMPAT_0.2.x.md) and [docs/COMPAT_0.3.0.md](docs/COMPAT_0.3.0.md).
+
 ## Project Structure
 
 ```
@@ -147,6 +194,9 @@ python-aiproviders/
 │   │   ├── actions/       # Action templates (planner, generate, classify...)
 │   │   ├── formats/       # Output type configs (json, html, text, xml, csv)
 │   │   └── schemas/       # JSON schemas for structured output
+│   ├── agent.py           # Agent, planner, executor
+│   ├── routing.py         # Router and routing policy
+│   ├── tools.py           # Tool registry
 │   ├── commands/         # CLI commands
 │   └── helpers.py         # get_ai_providers, prompt, etc.
 ├── docs/

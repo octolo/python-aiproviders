@@ -22,10 +22,15 @@
     pointer-events: auto;
 }
 
+.aiproviders-widget-history,
 .aiproviders-widget-response {
     margin-bottom: 12px;
     max-height: 200px;
     overflow-y: auto;
+}
+
+.aiproviders-widget-history-item {
+    margin-bottom: 8px;
 }
 
 .aiproviders-widget-result {

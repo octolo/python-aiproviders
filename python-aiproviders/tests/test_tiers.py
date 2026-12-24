@@ -58,7 +58,11 @@ def test_extract_uses_the_balanced_model(monkeypatch):
 
     def fake_complete(messages, **kwargs):
         seen.append(provider.active_model)
-        return '{"entities": [{"kind": "person", "name": "Ada"}]}', None
+        return (
+            '{"result": [{"kind": "person", "name": "Ada"}], '
+            '"extracted": {"name": "Ada"}}',
+            None,
+        )
 
     monkeypatch.setattr(
         provider,

@@ -44,8 +44,82 @@ _TOKEN_MARKERS = (
 _RESPONSE_META_KEYS = {"usage", "format", "confidence"}
 
 
+class InvalidRequestError(ValueError):
+    """The caller sent an invalid instruction, format, or parameter."""
+
+
 class NoTokenError(RuntimeError):
     """The provider cannot answer: missing credentials, exhausted quota, or empty completion."""
+
+
+class AuthenticationError(NoTokenError):
+    """The provider rejected the credentials."""
+
+
+class QuotaError(NoTokenError):
+    """The provider quota is exhausted."""
+
+
+class RateLimitError(NoTokenError):
+    """The provider asked the caller to slow down."""
+
+
+class ProviderUnavailableError(NoTokenError):
+    """The provider is temporarily unreachable."""
+
+
+class ProviderTimeoutError(TimeoutError):
+    """The provider did not answer before the deadline."""
+
+
+class StructuredOutputError(ValueError):
+    """The model output cannot be accepted as a structured response."""
+
+
+class StructuredParseError(StructuredOutputError):
+    """The model output is not valid JSON."""
+
+
+class InvalidStructuredResponseError(StructuredOutputError):
+    """The JSON output does not match the expected schema."""
+
+
+class UnsupportedCapabilityError(ValueError):
+    """No allowed model can satisfy the required capabilities."""
+
+
+class BudgetExceededError(RuntimeError):
+    """The run cannot continue without exceeding a configured budget."""
+
+
+class AllCandidatesFailedError(NoTokenError):
+    """Every allowed provider failed for this call."""
+
+
+_NON_RECOVERABLE_ERRORS = (
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    AssertionError,
+    NameError,
+)
+
+
+def is_recoverable_fallback_error(exc: BaseException) -> bool:
+    """Return whether fallback may try another provider after *exc*."""
+    if isinstance(exc, (BudgetExceededError, UnsupportedCapabilityError)):
+        return False
+    if isinstance(
+        exc, (NoTokenError, StructuredOutputError, TimeoutError, ConnectionError)
+    ):
+        return True
+    if isinstance(exc, _NON_RECOVERABLE_ERRORS):
+        return False
+    name = type(exc).__name__.lower()
+    if "timeout" in name or "connection" in name:
+        return True
+    return no_token_error_from(exc) is not None
 
 
 def no_token_error_from(

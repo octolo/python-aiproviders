@@ -9,13 +9,13 @@ class MistralProvider(OpenAICompatMixin, AIProviderBase):
     display_name = "Mistral"
     description = "Mistral is a provider of AI services."
     required_packages = ["openai"]
-    config_keys = ["API_KEY", "BASE_URL"]
+    config_keys = ["API_KEY", "BASE_URL", "MODEL_LIGHT", "MODEL_BALANCED", "MODEL_HEAVY"]
     config_prefix = "MISTRAL"
     config_defaults = {
         "BASE_URL": "https://api.mistral.ai/v1",
     }
     model_ids = ["mistral-small-latest", "mistral-large-latest"]
-    models = {
+    model_tiers = {
         "light": "mistral-small-latest",
         "balanced": "mistral-small-latest",
         "heavy": "mistral-large-latest",

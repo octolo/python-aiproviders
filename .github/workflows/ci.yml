@@ -9,24 +9,35 @@ on:
 
 jobs:
   checks:
-    name: Python 3.12 / Django 5.2
+    name: Python ${{ matrix.python }} / Django ${{ matrix.django }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.10"
+            django: "4.2"
+          - python: "3.12"
+            django: "5.2"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Set up Python 3.12
+      - name: Set up Python ${{ matrix.python }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - name: Install local packages
         run: |
-          python -m pip install -e ./python-aiproviders -e ./django-aiproviders pytest pytest-django "Django==5.2.*"
+          python -m pip install -e ./python-aiproviders -e ./django-aiproviders pytest pytest-django "Django==${{ matrix.django }}.*"
           python -m pip check
       - name: Django system check
         working-directory: django-aiproviders
         run: python manage.py check
+      - name: Django migrations
+        working-directory: django-aiproviders
+        run: python manage.py migrate --noinput
       - name: Run Python tests
         working-directory: python-aiproviders
         run: |
@@ -56,9 +67,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install ruff==0.15.18
+      - run: python -m pip install ruff==0.15.18 vulture mypy xenon django-stubs
       - name: Ruff
         run: python -m ruff check .
+      - name: Vulture
+        run: |
+          python -m vulture python-aiproviders/src --min-confidence 90 --exclude '*/migrations/*'
+          python -m vulture django-aiproviders/src --min-confidence 90 --exclude '*/migrations/*'
+      - name: Install packages for typing
+        run: python -m pip install -e ./python-aiproviders -e ./django-aiproviders "Django==5.2.*"
+      - name: Mypy
+        run: |
+          python -m mypy --config-file python-aiproviders/mypy.ini python-aiproviders/src
+          DJANGO_SETTINGS_MODULE=tests.settings PYTHONPATH=django-aiproviders/src:django-aiproviders python -m mypy --config-file django-aiproviders/mypy.ini django-aiproviders/src
+      - name: Xenon
+        run: |
+          python -m xenon python-aiproviders/src --exclude '*/migrations/*' --max-absolute C --max-modules B --max-average A
+          python -m xenon django-aiproviders/src --exclude '*/migrations/*' --max-absolute C --max-modules B --max-average A
 
   security:
     name: Security ${{ matrix.package }}
@@ -93,11 +118,11 @@ jobs:
         if: matrix.package == 'python-aiproviders'
         working-directory: python-aiproviders
         run: python -m pip_audit . --progress-spinner off
-      - name: Report Django audit limitation
+      - name: Audit Django package dependencies
         if: matrix.package == 'django-aiproviders'
         run: |
-          echo "::warning::The Django dependency audit requires the unpublished local aiproviders package."
-          echo "Django dependency audit not yet available: local aiproviders is unpublished." >> "$GITHUB_STEP_SUMMARY"
+          python -m pip install -e ./python-aiproviders -e ./django-aiproviders "Django==5.2.*"
+          python -m pip_audit --progress-spinner off
 
   build:
     name: Build ${{ matrix.package }}
@@ -294,7 +319,7 @@ jobs:
         continue-on-error: true
         run: |
           python -m pip install -e "./python-aiproviders" -e "./django-aiproviders" "Django==5.2.*"
-          python -m pip install "ruff==0.15.18" mypy bandit pip-audit vulture radon xenon pytest pytest-django pytest-cov build twine
+          python -m pip install "ruff==0.15.18" mypy django-stubs bandit pip-audit vulture radon xenon pytest pytest-django pytest-cov build twine
       - name: Report setup failure
         if: steps.audit_setup.outcome == 'failure'
         run: |

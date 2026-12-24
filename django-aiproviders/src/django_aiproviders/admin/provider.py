@@ -125,34 +125,27 @@ class ProviderAdmin(BaseProviderAdmin):
         instruction = form.cleaned_data.get("instruction") or ""
         conversation = _parse_conversation(form.cleaned_data.get("conversation") or "")
         context = form.cleaned_data.get("context") or {}
-        model_name = form.cleaned_data.get("model_name") or default_model or obj.name
-        response: dict = {}
-        usage = None
-        error = None
-        if provider is None:
-            error = "Provider is not available"
-        else:
-            try:
-                response = provider.prompt(
-                    instruction,
-                    conversation=conversation or None,
-                    context=context or None,
-                )
-                if isinstance(response, dict):
-                    usage = response.get("usage")
-            except Exception as exc:
-                logger.exception("Admin prompt failed for %s", obj.name)
-                error = str(exc)
-                response = {"error": error}
-
+        if not isinstance(context, dict):
+            context = {}
+        model_name = str(
+            form.cleaned_data.get("model_name") or default_model or ""
+        ).strip()
+        response, usage, model_name = _run_admin_prompt(
+            provider,
+            obj.name,
+            instruction,
+            conversation,
+            context,
+            model_name,
+        )
         handle = record_handle(
             instruction=instruction,
             conversation=conversation,
-            context=context if isinstance(context, dict) else {},
+            context=context,
             provider_name=obj.name,
             model_name=str(model_name),
             usage=usage if isinstance(usage, dict) else None,
-            response=response if isinstance(response, dict) else {"result": response},
+            response=_admin_trace_response(response),
         )
         if handle is None:
             return {"form": form}
@@ -161,3 +154,40 @@ class ProviderAdmin(BaseProviderAdmin):
                 "admin:django_aiproviders_handle_change", args=[handle.pk]
             )
         }
+
+
+def _run_admin_prompt(
+    provider,
+    provider_name: str,
+    instruction: str,
+    conversation,
+    context: dict,
+    model_name: str,
+):
+    if provider is None:
+        return {"error": "Provider is not available"}, None, model_name
+    try:
+        prompt_kwargs = {
+            "conversation": conversation or None,
+            "context": context or None,
+        }
+        if model_name:
+            prompt_kwargs["model"] = str(model_name)
+        response = provider.prompt(instruction, **prompt_kwargs)
+        usage = response.get("usage") if isinstance(response, dict) else None
+        traced_model = str(
+            model_name or getattr(provider, "default_model", "") or provider_name
+        )
+        return response, usage, traced_model
+    except Exception as exc:
+        logger.exception("Admin prompt failed for %s", provider_name)
+        error = str(exc)
+        return {"error": error}, None, model_name
+
+
+def _admin_trace_response(response) -> dict:
+    payload = response if isinstance(response, dict) else {"result": response}
+    return {
+        **payload,
+        "traces": list(payload.get("traces") or []),
+    }

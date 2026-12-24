@@ -16,3 +16,11 @@ def test_widget_js_escapes_errors_and_skips_passwords():
     assert "password: true" in source
     assert "isSensitiveInput" in source
     assert 'r.error + "</div>"' not in source
+    assert "WIDGET_CONTEXT_FIELDS" in source
+    assert "value: inputEl.value" not in source
+    assert "AIPROVIDERS_CONVERSATIONS_URL" in source
+    assert "sessionStorage" in source
+    assert "conversation: conversation" not in source
+    assert "AIPROVIDERS_COMPARE_MODE" in source
+    assert "first: !compareMode" in source
+    assert "sending = true" in source

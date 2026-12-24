@@ -4,41 +4,112 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any
 
-from aiproviders.exceptions import NoTokenError
+from aiproviders.contracts import LLMRequest, LLMResponse, ModelSpec
+from aiproviders.exceptions import (
+    InvalidStructuredResponseError,
+    NoTokenError,
+    StructuredParseError,
+)
+from aiproviders.pricing import estimate_cost, lookup_price
+from aiproviders.schema import validate_json_schema
 
-_PLACEHOLDER = re.compile(r"\{\{[A-Za-z0-9_]+\}\}")
+_PLACEHOLDER = re.compile(r"\{\{([A-Za-z0-9_]+)\}\}")
 MODEL_TIERS = ("light", "balanced", "heavy")
 _LIGHT_INTENTS = {"planner", "classify"}
+_ACTIVE_TIER: ContextVar[str | None] = ContextVar(
+    "aiproviders_active_tier", default=None
+)
+_ACTIVE_MODEL: ContextVar[str | None] = ContextVar(
+    "aiproviders_active_model", default=None
+)
+MODELS_CACHE_TTL_SECONDS = 300
+_NON_CHAT_MARKERS = ("embed", "whisper", "tts", "audio", "moderation")
 
 
-def _drop_unfilled_placeholders(content: str) -> str:
-    """Remove a prompt line whose placeholder was never given a value."""
-    kept = []
-    for line in content.splitlines():
-        if not _PLACEHOLDER.search(line):
-            kept.append(line)
-            continue
-        remainder = _PLACEHOLDER.sub("", line).strip()
-        if not remainder or remainder.endswith(":"):
-            continue
-        kept.append(remainder)
-    return "\n".join(kept)
+@contextmanager
+def override_active_model(model: str | None) -> Iterator[None]:
+    token = _ACTIVE_MODEL.set(model or None)
+    try:
+        yield
+    finally:
+        _ACTIVE_MODEL.reset(token)
 
 
-def _drop_empty_placeholder(content: str, token: str) -> str:
-    """Remove a prompt line whose only value is missing."""
-    kept = []
-    for line in content.splitlines():
-        if token not in line:
-            kept.append(line)
-            continue
-        remainder = line.replace(token, "").strip()
-        if remainder.endswith(":"):
-            continue
-        kept.append(remainder)
-    return "\n".join(kept)
+def _is_missing(value: Any) -> bool:
+    return value is None or value in ([], {}, "")
+
+
+def _format_placeholder_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _interpolate_line(line: str, values: dict[str, Any]) -> str:
+    def replace(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key not in values or _is_missing(values[key]):
+            return match.group(0)
+        return _format_placeholder_value(values[key])
+
+    return _PLACEHOLDER.sub(replace, line)
+
+
+def _is_chat_model(item: dict[str, Any]) -> bool:
+    model_id = str(item.get("id", item.get("name", ""))).lower()
+    return not any(marker in model_id for marker in _NON_CHAT_MARKERS)
+
+
+def _normalize_labels(labels: Any) -> list[str]:
+    if not isinstance(labels, (list, tuple)):
+        raise ValueError("Classify labels must be a non-empty list of distinct names")
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for raw in labels:
+        label = str(raw).strip()
+        if not label:
+            raise ValueError(
+                "Classify labels must be a non-empty list of distinct names"
+            )
+        if label in seen:
+            raise ValueError(
+                "Classify labels must be a non-empty list of distinct names"
+            )
+        seen.add(label)
+        normalized.append(label)
+    if not normalized:
+        raise ValueError("Classify labels must be a non-empty list of distinct names")
+    return normalized
+
+
+def _render_template(template: str, values: dict[str, Any]) -> str:
+    """Interpolate original template placeholders in a single pass."""
+    rendered: list[str] = []
+    for line in template.splitlines():
+        missing = [
+            match.group(1)
+            for match in _PLACEHOLDER.finditer(line)
+            if match.group(1) not in values or _is_missing(values[match.group(1)])
+        ]
+        current = line
+        if missing:
+            for key in missing:
+                current = current.replace(f"{{{{{key}}}}}", "")
+            remainder = current.strip()
+            if not remainder or remainder.endswith(":"):
+                continue
+        rendered.append(_interpolate_line(current, values))
+    while rendered and rendered[0] == "":
+        rendered.pop(0)
+    while rendered and rendered[-1] == "":
+        rendered.pop()
+    return "\n".join(rendered)
 
 
 class StructuredChatMixin:
@@ -46,7 +117,32 @@ class StructuredChatMixin:
 
     _default_model_fallback = ""
     model_ids: list[str] = []
-    models: dict[str, str] = {}
+    model_tiers: dict[str, str] = {}
+    _models_list_error: str | None = None
+
+    if TYPE_CHECKING:
+        config_keys: list[str]
+        name: str
+
+        @property
+        def available_intents(self) -> list[str]: ...
+
+        @property
+        def available_formats(self) -> list[str]: ...
+
+        def _get_config_or_env(self, key: str) -> Any: ...
+
+        def get_models(self, **kwargs: Any) -> list[dict[str, Any]]: ...
+
+        def get_action_template(
+            self, action_name: str, output_type: str = "json"
+        ) -> dict[str, str]: ...
+
+        def get_combined_schema(
+            self, action: str, output_type: str
+        ) -> dict[str, Any]: ...
+
+        def get_schema(self, schema_name: str) -> dict[str, Any]: ...
 
     def _api_key(self) -> str:
         key_name = (
@@ -63,19 +159,36 @@ class StructuredChatMixin:
 
     def _resolved_models(self) -> list[dict[str, Any]]:
         cached = getattr(self, "_models_cache", None)
+        expires = getattr(self, "_models_cache_expires", None)
         if isinstance(cached, list) and cached:
-            return cached
+            if expires is None or time.monotonic() < float(expires):
+                return cached
         service_cached = (
             getattr(self, "_service_results_cache", {})
             .get("get_models", {})
             .get("result")
         )
         if isinstance(service_cached, list) and service_cached:
-            return service_cached
+            return self._remember_models(service_cached)
         try:
-            return self.get_models()
-        except Exception:  # noqa: BLE001
-            return [{"id": model_id, "name": model_id} for model_id in self.model_ids]
+            listed = self.get_models()
+        except Exception as exc:  # noqa: BLE001
+            self._models_list_error = str(exc)
+            if isinstance(cached, list) and cached:
+                return cached
+            listed = [{"id": model_id, "name": model_id} for model_id in self.model_ids]
+            self._models_catalog_kind = "configured"
+            return listed
+        return self._remember_models(listed)
+
+    def _remember_models(self, models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        chat_models = [item for item in models if _is_chat_model(item)]
+        stored = chat_models or list(models)
+        self._models_cache = stored
+        self._models_cache_expires = time.monotonic() + MODELS_CACHE_TTL_SECONDS
+        self._models_list_error = None
+        self._models_catalog_kind = "discovered"
+        return stored
 
     @property
     def default_model(self) -> str:
@@ -83,7 +196,58 @@ class StructuredChatMixin:
 
     @property
     def active_model(self) -> str:
-        return self.model_for(str(getattr(self, "_active_tier", "") or "balanced"))
+        override = _ACTIVE_MODEL.get()
+        if override:
+            return override
+        tier = _ACTIVE_TIER.get() or "balanced"
+        return self.model_for(str(tier))
+
+    def capabilities(self) -> frozenset[str]:
+        """Return the capabilities this provider can actually honor."""
+        capabilities = {"chat"}
+        if "json" in self.available_formats:
+            capabilities.add("structured_json")
+        return frozenset(capabilities)
+
+    def get_model_spec(self, model_id: str | None = None) -> ModelSpec:
+        """Describe one model: tiers, capabilities, window, and optional price."""
+        resolved = str(model_id or self.active_model or "")
+        tiers = tuple(
+            name
+            for name, mapped in self.get_model_tiers().items()
+            if mapped == resolved
+        )
+        available_ids = {
+            str(item.get("id", item.get("name", "")))
+            for item in self._resolved_models()
+            if item.get("id") or item.get("name")
+        }
+        return ModelSpec(
+            provider_id=str(getattr(self, "name", "") or ""),
+            model_id=resolved,
+            tiers=tiers,
+            capabilities=self.capabilities(),
+            context_window=self.context_window_for(resolved),
+            max_output_tokens=self.max_output_tokens_for(resolved),
+            available=not available_ids or resolved in available_ids,
+            price=lookup_price(str(getattr(self, "name", "") or ""), resolved),
+        )
+
+    def context_window_for(self, model_id: str) -> int | None:
+        return None
+
+    def max_output_tokens_for(self, model_id: str) -> int | None:
+        return None
+
+    def get_model_tiers(self) -> dict[str, str]:
+        """Return the light/balanced/heavy mapping, including the legacy dict."""
+        tiers = getattr(self, "model_tiers", None)
+        if isinstance(tiers, dict) and tiers:
+            return dict(tiers)
+        legacy = getattr(self, "models", None)
+        if isinstance(legacy, dict):
+            return dict(legacy)
+        return {}
 
     def model_for(self, tier: str = "balanced") -> str:
         """Return the model for *tier*, with an optional env override."""
@@ -91,14 +255,11 @@ class StructuredChatMixin:
         override = self._get_config_or_env(f"MODEL_{resolved.upper()}")
         if override:
             return str(override)
-        mapped = str((self.models or {}).get(resolved) or "")
-        available = {
-            str(item.get("id", item.get("name", "")))
-            for item in self._resolved_models()
-        }
+        mapped = str(self.get_model_tiers().get(resolved) or "")
+        models = self._resolved_models()
+        available = {str(item.get("id", item.get("name", ""))) for item in models}
         if mapped and (not available or mapped in available):
             return mapped
-        models = self._resolved_models()
         preferred = self._preferred_model(models)
         if preferred:
             return preferred
@@ -117,19 +278,42 @@ class StructuredChatMixin:
         *,
         json_schema: dict[str, Any] | None = None,
         schema_name: str = "Response",
+        model: str | None = None,
+        max_output_tokens: int | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         raise NotImplementedError
+
+    def _resolve_model(self, model: str | None) -> str:
+        return str(model or "").strip() or self.active_model
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        content, usage = self._complete_chat(
+            request.messages,
+            json_schema=request.schema,
+            schema_name=request.schema_name,
+            model=request.model,
+            max_output_tokens=request.max_output_tokens,
+        )
+        return LLMResponse(
+            content=content or "",
+            provider=str(getattr(self, "name", "") or ""),
+            model=self._resolve_model(request.model),
+            usage=usage,
+        )
 
     def _run_llm_provider_impl(self, payload: dict[str, Any]) -> dict[str, Any]:
         intent_type = payload.pop("type")
         requested = str(payload.pop("tier", "") or "").strip()
+        requested_model = str(payload.pop("model", "") or "").strip()
         if requested and requested not in MODEL_TIERS:
             raise ValueError(
                 f"Unknown tier: {requested}. Choices: {', '.join(MODEL_TIERS)}"
             )
-        self._active_tier = requested or (
-            "light" if intent_type in _LIGHT_INTENTS else "balanced"
-        )
+        if requested_model:
+            self._require_known_model(requested_model)
+        tier = requested or ("light" if intent_type in _LIGHT_INTENTS else "balanced")
+        token = _ACTIVE_TIER.set(tier)
+        model_token = _ACTIVE_MODEL.set(requested_model or None)
         try:
             if intent_type == "planner":
                 return self._planner(**payload)
@@ -139,27 +323,24 @@ class StructuredChatMixin:
                 return self._generate(**payload)
             return self._chat_completion_generic(intent_type, **payload)
         finally:
-            self._active_tier = None
+            _ACTIVE_MODEL.reset(model_token)
+            _ACTIVE_TIER.reset(token)
+
+    def _require_known_model(self, model_name: str) -> None:
+        available = {
+            str(item.get("id", item.get("name", "")))
+            for item in self._resolved_models()
+            if item.get("id") or item.get("name")
+        }
+        if available and model_name not in available:
+            raise ValueError(f"Unknown model: {model_name}")
 
     def _render_messages(
         self, format_data: dict[str, str], values: dict[str, Any]
     ) -> list[dict[str, str]]:
         messages = []
         for role, template in format_data.items():
-            content = template
-            for key, val in values.items():
-                token = f"{{{{{key}}}}}"
-                if token not in content:
-                    continue
-                if val is None or val in ([], {}, ""):
-                    content = _drop_empty_placeholder(content, token)
-                elif isinstance(val, str):
-                    content = content.replace(token, val)
-                else:
-                    content = content.replace(
-                        token, json.dumps(val, ensure_ascii=False)
-                    )
-            content = _drop_unfilled_placeholders(content).strip()
+            content = _render_template(template, values)
             if content:
                 messages.append({"role": role, "content": content})
         return messages
@@ -172,7 +353,6 @@ class StructuredChatMixin:
     ) -> dict[str, Any]:
         fmt_name = kwargs.pop("output_type", "json")
         format_data = self.get_action_template(name, fmt_name)
-        fmt_config = self.get_output_type(fmt_name)
         kwargs["output_type"] = fmt_name
 
         schema = None
@@ -186,9 +366,13 @@ class StructuredChatMixin:
             messages,
             json_schema=schema,
             schema_name=schema_name or f"{name.title()}Response",
+            model=self.active_model,
         )
         return self._parse_content(
-            content, usage=usage, output_type=fmt_name, format_config=fmt_config
+            content,
+            usage=usage,
+            output_type=fmt_name,
+            schema=schema,
         )
 
     def _parse_content(
@@ -197,44 +381,63 @@ class StructuredChatMixin:
         *,
         usage: dict[str, Any] | None = None,
         output_type: str = "json",
-        format_config: dict | None = None,
+        schema: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if output_type == "json" and content:
             try:
                 parsed = json.loads(content)
-                result = (
-                    parsed
-                    if isinstance(parsed, dict)
-                    else {"result": parsed, "content": content}
+            except json.JSONDecodeError as exc:
+                raise StructuredParseError(
+                    f"Model output is not valid JSON: {exc.msg}"
+                ) from exc
+            if not isinstance(parsed, dict):
+                raise InvalidStructuredResponseError(
+                    "Structured JSON output must be an object"
                 )
-            except json.JSONDecodeError:
-                result = {"content": content, "result": content}
+            validate_json_schema(parsed, schema)
+            result = parsed
         else:
             result = {"content": content, "result": content, "format": output_type}
         if usage:
-            result["usage"] = usage
+            result["usage"] = estimate_cost(
+                str(getattr(self, "name", "") or ""),
+                self.active_model,
+                usage,
+            )
         return result
 
     def _planner(self, **kwargs: Any) -> dict[str, Any]:
         intents = kwargs.get("intents", self.available_intents)
         formats = kwargs.get("formats", self.available_formats)
-        schema_planner = self.get_schema("planner.schema").copy()
-        schema_planner["properties"]["intent"]["enum"] = intents
-        schema_planner["properties"]["format"]["enum"] = formats
-        result = self._chat_completion("planner", schema=schema_planner, **kwargs)
-        result.setdefault("confidence", 1.0)
-        return result
+        schema_planner = self.get_schema("planner.schema")
+        schema_planner["properties"]["intent"]["enum"] = list(intents or [])
+        schema_planner["properties"]["format"]["enum"] = list(formats or [])
+        payload = dict(kwargs)
+        payload["output_type"] = "json"
+        payload["intents"] = intents
+        payload["formats"] = formats
+        return self._chat_completion("planner", schema=schema_planner, **payload)
 
     def _classify(self, **kwargs: Any) -> dict[str, Any]:
-        labels = kwargs.get("labels", kwargs.get("intents", self.available_intents))
-        schema_classify = self.get_schema("classify.schema").copy()
+        labels = _normalize_labels(
+            kwargs.get("labels", kwargs.get("intents", self.available_intents))
+        )
+        schema_classify = self.get_schema("classify.schema")
         schema_classify["properties"]["classify"]["enum"] = labels
-        result = self._chat_completion("classify", schema=schema_classify, **kwargs)
+        payload = dict(kwargs)
+        payload["labels"] = labels
+        payload["output_type"] = "json"
+        result = self._chat_completion("classify", schema=schema_classify, **payload)
         label = str(result.get("classify", "")).strip()
         if label not in labels:
             raise ValueError(f"Invalid label: {label}")
         confidence = result.get("confidence")
-        result["confidence"] = float(confidence) if confidence is not None else 1.0
+        if confidence is None:
+            result["confidence"] = 1.0
+        elif isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+            raise ValueError("Classify confidence must be a number between 0 and 1")
+        else:
+            result["confidence"] = float(confidence)
         return result
 
     def _generate(self, **kwargs: Any) -> dict[str, Any]:

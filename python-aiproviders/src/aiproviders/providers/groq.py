@@ -9,13 +9,13 @@ class GroqProvider(OpenAICompatMixin, AIProviderBase):
     display_name = "Groq"
     description = "Groq is a provider of AI services."
     required_packages = ["openai"]
-    config_keys = ["API_KEY", "BASE_URL"]
+    config_keys = ["API_KEY", "BASE_URL", "MODEL_LIGHT", "MODEL_BALANCED", "MODEL_HEAVY"]
     config_prefix = "GROQ"
     config_defaults = {
         "BASE_URL": "https://api.groq.com/openai/v1",
     }
     model_ids = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"]
-    models = {
+    model_tiers = {
         "light": "llama-3.3-70b-versatile",
         "balanced": "openai/gpt-oss-120b",
         "heavy": "openai/gpt-oss-120b",

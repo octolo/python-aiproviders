@@ -12,11 +12,11 @@ class AnthropicProvider(StructuredChatMixin, AIProviderBase):
     name = "anthropic"
     display_name = "Anthropic"
     description = "Anthropic is a provider of AI services."
-    required_packages = []
-    config_keys = ["API_KEY"]
+    required_packages: list[str] = []
+    config_keys = ["API_KEY", "MODEL_LIGHT", "MODEL_BALANCED", "MODEL_HEAVY"]
     config_prefix = "ANTHROPIC"
     model_ids = ["claude-sonnet-4-5", "claude-3-5-sonnet-latest"]
-    models = {
+    model_tiers = {
         "light": "claude-sonnet-4-5",
         "balanced": "claude-sonnet-4-5",
         "heavy": "claude-sonnet-4-5",
@@ -62,6 +62,8 @@ class AnthropicProvider(StructuredChatMixin, AIProviderBase):
         *,
         json_schema: dict[str, Any] | None = None,
         schema_name: str = "Response",
+        model: str | None = None,
+        max_output_tokens: int | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         system_parts = [
             item["content"] for item in messages if item.get("role") == "system"
@@ -75,8 +77,8 @@ class AnthropicProvider(StructuredChatMixin, AIProviderBase):
             if item.get("role") != "system"
         ]
         body: dict[str, Any] = {
-            "model": self.active_model,
-            "max_tokens": 4096,
+            "model": self._resolve_model(model),
+            "max_tokens": max_output_tokens or 4096,
             "temperature": 0.0,
             "messages": chat_messages or [{"role": "user", "content": ""}],
         }
@@ -106,6 +108,6 @@ class AnthropicProvider(StructuredChatMixin, AIProviderBase):
             "output_tokens": usage_raw.get("output_tokens", 0) or 0,
             "total_tokens": (usage_raw.get("input_tokens", 0) or 0)
             + (usage_raw.get("output_tokens", 0) or 0),
-            "total_cost": 0.0,
+            "total_cost": None,
         }
         return content, usage

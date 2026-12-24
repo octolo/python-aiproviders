@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "properties": {
+    "objective": {"type": "string"},
+    "facts": {"type": "array", "items": {"type": "string"}},
+    "hypotheses": {"type": "array", "items": {"type": "string"}},
+    "decisions": {"type": "array", "items": {"type": "string"}},
+    "open_tasks": {"type": "array", "items": {"type": "string"}},
+    "preferences": {"type": "array", "items": {"type": "string"}},
+    "references": {"type": "array", "items": {"type": "string"}},
+    "result": {"description": "Summary result"}
+  },
+  "required": ["objective", "facts", "decisions", "open_tasks"],
+  "additionalProperties": true
+}

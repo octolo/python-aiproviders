@@ -12,11 +12,11 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
     name = "google"
     display_name = "Google"
     description = "Google is a provider of AI services."
-    required_packages = []
-    config_keys = ["API_KEY"]
+    required_packages: list[str] = []
+    config_keys = ["API_KEY", "MODEL_LIGHT", "MODEL_BALANCED", "MODEL_HEAVY"]
     config_prefix = "GOOGLE"
     model_ids = ["gemini-2.5-flash", "gemini-2.0-flash"]
-    models = {
+    model_tiers = {
         "light": "gemini-2.5-flash",
         "balanced": "gemini-2.5-flash",
         "heavy": "gemini-2.5-flash",
@@ -68,6 +68,8 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
         *,
         json_schema: dict[str, Any] | None = None,
         schema_name: str = "Response",
+        model: str | None = None,
+        max_output_tokens: int | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         system_parts = [
             {"text": item["content"]}
@@ -83,6 +85,8 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
                 {"role": role, "parts": [{"text": item.get("content", "")}]}
             )
         generation: dict[str, Any] = {"temperature": 0.0}
+        if max_output_tokens:
+            generation["maxOutputTokens"] = max_output_tokens
         if json_schema:
             generation["responseMimeType"] = "application/json"
         body: dict[str, Any] = {
@@ -91,9 +95,9 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
         }
         if system_parts:
             body["systemInstruction"] = {"parts": system_parts}
-        model = quote(self._model_id(self.active_model), safe="")
+        model_id = quote(self._model_id(self._resolve_model(model)), safe="")
         payload = request_json(
-            f"{GOOGLE_API_URL}/models/{model}:generateContent",
+            f"{GOOGLE_API_URL}/models/{model_id}:generateContent",
             method="POST",
             headers=self._headers(),
             payload=body,
@@ -109,6 +113,6 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
             "input_tokens": usage_raw.get("promptTokenCount", 0) or 0,
             "output_tokens": usage_raw.get("candidatesTokenCount", 0) or 0,
             "total_tokens": usage_raw.get("totalTokenCount", 0) or 0,
-            "total_cost": 0.0,
+            "total_cost": None,
         }
         return content, usage

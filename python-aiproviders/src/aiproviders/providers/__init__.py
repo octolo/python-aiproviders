@@ -4,18 +4,23 @@ import json
 import os
 import re
 from collections.abc import Callable
+from copy import deepcopy
 from functools import lru_cache
 from typing import Any
 
 from providerkit.providers.base import ProviderBase
 
 from aiproviders.exceptions import (
+    BudgetExceededError,
     NoTokenError,
     has_usable_llm_response,
     no_token_error_from,
 )
+from aiproviders.runtime import current_execution_context, current_llm_runner
+from aiproviders.tools import ToolRegistry
 
 _SAFE_JSON_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+_OPTIONAL_MODEL_KEYS = ("MODEL_LIGHT", "MODEL_BALANCED", "MODEL_HEAVY")
 
 
 @lru_cache(maxsize=64)
@@ -26,6 +31,23 @@ def _load_json(folder: str, name: str) -> dict[str, Any]:
     path = os.path.join(current_dir, folder, f"{name}.json")
     with open(path, encoding="utf-8") as file:
         return json.load(file)
+
+
+def _usage_cost(usage: dict[str, Any]) -> float | None:
+    if "total_cost" not in usage:
+        return None
+    cost = usage.get("total_cost")
+    if cost is None:
+        return None
+    return float(cost)
+
+
+def _merge_cost(current: float | None, addition: float | None) -> float | None:
+    if addition is None:
+        return None
+    if current is None:
+        return addition
+    return current + addition
 
 
 def _require_choice(value: str, choices: list[str], label: str) -> None:
@@ -43,8 +65,14 @@ def _load_schema(name: str) -> dict[str, Any]:
         return _load_json("schemas", f"{name}.schema")
 
 
+def _public_json(data: dict[str, Any]) -> dict[str, Any]:
+    """Return an independent copy of a cached JSON resource."""
+    return deepcopy(data)
+
+
 class AIProviderBase(ProviderBase):
     CONFIDENCE_THRESHOLD = 0.6
+    optional_config_keys = list(_OPTIONAL_MODEL_KEYS)
 
     _default_services_cfg = {
         "prompt": {
@@ -101,6 +129,10 @@ class AIProviderBase(ProviderBase):
         "extract": {"label": "Extract", "description": "Extract"},
         "generate": {"label": "Generate", "description": "Generate"},
         "summarize": {"label": "Summarize", "description": "Summarize"},
+        "conversation_summary": {
+            "label": "Conversation summary",
+            "description": "Summarize a conversation prefix",
+        },
         "translate": {"label": "Translate", "description": "Translate"},
         "classify": {"label": "Classify", "description": "Classify"},
         "analyze": {"label": "Analyze", "description": "Analyze"},
@@ -145,14 +177,43 @@ class AIProviderBase(ProviderBase):
             "input_tokens": 0,
             "output_tokens": 0,
             "total_tokens": 0,
-            "total_cost": 0.0,
+            "total_cost": None,
             "steps": [],
         }
         self.tools: dict[str, Callable[..., Any]] = {}
+        self._tool_registry = ToolRegistry()
+
+    def _declared_config_keys(self) -> list[str]:
+        keys = list(getattr(self, "config_keys", []) or [])
+        for key in _OPTIONAL_MODEL_KEYS:
+            if key not in keys:
+                keys.append(key)
+        return keys
+
+    def _filter_config(self, config: dict[str, Any]) -> dict[str, Any]:
+        allowed = set(self._declared_config_keys())
+        if not allowed:
+            return dict(config)
+        return {key: config[key] for key in allowed if key in config}
+
+    def get_config_keys(self) -> list[str]:
+        return self._declared_config_keys()
+
+    def check_config_keys(
+        self, config: dict[str, Any] | None = None
+    ) -> dict[str, bool]:
+        status = super().check_config_keys(config)
+        for key in _OPTIONAL_MODEL_KEYS:
+            status[key] = True
+        return status
 
     @property
     def models(self) -> list[dict[str, Any]]:
-        """Fetch available models from provider."""
+        """Fetch available models from provider.
+
+        Tier mapping lives on ``model_tiers``. During the transition,
+        ``get_model_tiers()`` still accepts a legacy ``models`` dict.
+        """
         return self.get_models()
 
     def get_models(self, **kwargs: Any) -> list[dict[str, Any]]:
@@ -161,7 +222,7 @@ class AIProviderBase(ProviderBase):
 
     def get_action(self, action_name: str) -> dict[str, Any]:
         """Load action template (prompt) from actions/."""
-        return _load_json("actions", action_name).copy()
+        return _public_json(_load_json("actions", action_name))
 
     def get_action_template(
         self, action_name: str, output_type: str = "json"
@@ -178,21 +239,21 @@ class AIProviderBase(ProviderBase):
 
     def get_output_type(self, output_type: str) -> dict[str, Any]:
         """Load response type config (json, xml, csv, html, text) from formats/."""
-        return _load_json("formats", output_type)
+        return _public_json(_load_json("formats", output_type))
 
     def get_schema(self, schema_name: str) -> dict[str, Any]:
-        return _load_schema(schema_name).copy()
+        return _public_json(_load_schema(schema_name))
 
     def get_combined_schema(self, action: str, output_type: str) -> dict[str, Any]:
         """Load schema for action+format. Falls back to action schema for json."""
         combined = f"{action}.{output_type}"
         try:
-            return _load_json("schemas", combined).copy()
+            return _public_json(_load_json("schemas", combined))
         except FileNotFoundError:
             pass
         if output_type == "json":
-            return _load_schema(f"{action}.schema").copy()
-        return _load_schema("base_action.schema").copy()
+            return _public_json(_load_schema(f"{action}.schema"))
+        return _public_json(_load_schema("base_action.schema"))
 
     @property
     def available_intents(self) -> list[str]:
@@ -216,14 +277,18 @@ class AIProviderBase(ProviderBase):
         """Add usage to totals and append step."""
         if not usage:
             return
+        context = current_execution_context()
+        if context is not None:
+            context.record_usage(usage, intent=intent)
+            return
         inp = usage.get("input_tokens") or usage.get("prompt_tokens", 0)
         out = usage.get("output_tokens") or usage.get("completion_tokens", 0)
         total = usage.get("total_tokens") or (inp + out)
-        cost = float(usage.get("total_cost", 0.0))
+        cost = _usage_cost(usage)
         self._usage["input_tokens"] += inp
         self._usage["output_tokens"] += out
         self._usage["total_tokens"] += total
-        self._usage["total_cost"] += cost
+        self._usage["total_cost"] = _merge_cost(self._usage.get("total_cost"), cost)
         self._usage["steps"].append(
             {
                 "intent": intent,
@@ -234,31 +299,97 @@ class AIProviderBase(ProviderBase):
             }
         )
 
+    def _check_budget(self) -> None:
+        context = current_execution_context()
+        if context is None:
+            return
+        usage = context.aggregated_usage()
+        max_tokens = context.budget.get("max_tokens")
+        if max_tokens is not None and usage["total_tokens"] >= int(max_tokens):
+            raise BudgetExceededError("Token budget exceeded")
+        max_cost = context.budget.get("max_cost")
+        if max_cost is None:
+            return
+        if usage["steps"] and usage["total_cost"] is None:
+            raise BudgetExceededError(
+                "Cost is unknown; monetary budget cannot be enforced"
+            )
+        if usage["total_cost"] is not None and float(usage["total_cost"]) >= float(
+            max_cost
+        ):
+            raise BudgetExceededError("Cost budget exceeded")
+
     def run_llm_provider(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Dispatch to provider impl and accumulate usage from each response."""
         intent = payload.get("type", "request")
         payload_copy = {**payload}
+        context = current_execution_context()
+        self._check_budget()
         try:
             response = self._run_llm_provider_impl(payload_copy)
-        except NoTokenError:
+        except NoTokenError as exc:
+            self._record_llm_trace(intent, payload, status="error", error=str(exc))
             raise
         except Exception as exc:
             wrapped = no_token_error_from(
                 exc, provider=str(getattr(self, "name", "") or "")
             )
+            self._record_llm_trace(
+                intent,
+                payload,
+                status="error",
+                error=str(wrapped or exc),
+            )
             if wrapped is not None:
                 raise wrapped from exc
             raise
         if not has_usable_llm_response(response):
+            self._record_llm_trace(
+                intent, payload, status="error", error="returned no tokens"
+            )
             raise NoTokenError(
                 f"Provider {getattr(self, 'name', '')} returned no tokens"
             )
         usage = response.get("usage", {}) if isinstance(response, dict) else {}
         self._accumulate_usage(usage, intent=intent)
+        self._record_llm_trace(intent, payload, status="ok", usage=usage)
+        if context is not None:
+            context.attempts.append(
+                {
+                    "provider": str(getattr(self, "name", "") or ""),
+                    "intent": intent,
+                    "status": "ok",
+                }
+            )
         return response
 
+    def _record_llm_trace(
+        self,
+        intent: str,
+        payload: dict[str, Any],
+        *,
+        status: str,
+        usage: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        context = current_execution_context()
+        if context is None:
+            return
+        event: dict[str, Any] = {
+            "type": "llm",
+            "intent": intent,
+            "provider": str(getattr(self, "name", "") or ""),
+            "model": payload.get("model"),
+            "tier": payload.get("tier"),
+            "status": status,
+            "usage": usage or {},
+        }
+        if error:
+            event["error"] = error
+        context.record_trace(event)
+
     def _call_llm(self, payload: dict[str, Any]) -> dict[str, Any]:
-        runner = getattr(self, "_llm_runner", None)
+        runner = current_llm_runner()
         if callable(runner):
             return runner(payload)
         return self.run_llm_provider(payload)
@@ -273,6 +404,7 @@ class AIProviderBase(ProviderBase):
         conversation: list[dict[str, Any]] | None = None,
         context: dict[str, Any] | None = None,
         tier: str | None = None,
+        model: str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Plan intent + format based on instruction, context and conversation. Falls back to chat+json if confidence low."""
@@ -281,16 +413,16 @@ class AIProviderBase(ProviderBase):
             "instruction": instruction,
             "conversation": conversation,
             "context": context,
-            "intents": self.available_intents,
+            "intents": [*self.available_intents, *self._available_tool_names()],
             "formats": self.available_formats,
             "formats_descriptions": self.get_formats_descriptions(),
         }
         if tier:
             payload["tier"] = tier
+        if model:
+            payload["model"] = model
         result = self._call_llm(payload)
-        intent = result.get("intent", "generate")
-        output_type = result.get("format", "json")
-        confidence = result.get("confidence", 1.0)
+        intent, output_type, confidence = self._validated_plan(result)
         if confidence < self.CONFIDENCE_THRESHOLD:
             return {"intent": "chat", "format": "json", "confidence": confidence}
         return {
@@ -300,6 +432,27 @@ class AIProviderBase(ProviderBase):
             **result,
         }
 
+    def _validated_plan(self, result: dict[str, Any]) -> tuple[str, str, float]:
+        intent = result.get("intent")
+        output_type = result.get("format")
+        confidence = result.get("confidence")
+        if not isinstance(intent, str) or not intent.strip():
+            raise ValueError("Planner intent is missing or invalid")
+        _require_choice(
+            intent,
+            [*self.available_intents, *self._available_tool_names()],
+            "intent",
+        )
+        if not isinstance(output_type, str) or not output_type.strip():
+            raise ValueError("Planner format is missing or invalid")
+        _require_choice(output_type, self.available_formats, "format")
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+            raise ValueError("Planner confidence is missing or invalid")
+        confidence_value = float(confidence)
+        if confidence_value < 0 or confidence_value > 1:
+            raise ValueError("Planner confidence must be between 0 and 1")
+        return intent, output_type, confidence_value
+
     def execute(
         self,
         intent: str,
@@ -308,10 +461,13 @@ class AIProviderBase(ProviderBase):
         context: dict[str, Any] | None = None,
         output_type: str | None = None,
         tier: str | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Execute intent with output_type. Uses run_llm_provider() → provider+model."""
         output_type = output_type or "json"
         if intent in self.tools:
+            if intent not in self._available_tool_names():
+                raise ValueError(f"Tool not allowed: {intent}")
             return self.run_tool(intent, instruction)
         payload = {
             "type": intent,
@@ -322,17 +478,72 @@ class AIProviderBase(ProviderBase):
         }
         if tier:
             payload["tier"] = tier
+        if model:
+            payload["model"] = model
         result = self._call_llm(payload)
         return result if isinstance(result, dict) else {"result": result}
 
-    def register_tool(self, name: str, func: Callable[..., Any]) -> None:
-        self.tools[name] = func
+    def _default_output_type(self, intent: str) -> str:
+        if intent == "classify":
+            return "json"
+        return "text"
 
-    def run_tool(self, name: str, instruction: str) -> dict[str, Any]:
-        if name not in self.tools:
-            raise ValueError(f"Unknown tool: {name}")
-        result = self.tools[name](instruction)
-        return result if isinstance(result, dict) else {"result": result}
+    def _available_tool_names(self) -> list[str]:
+        context = current_execution_context()
+        policy = getattr(context, "policy", None) if context is not None else None
+        allowed = getattr(policy, "allowed_tools", None) if policy is not None else None
+        return self._tool_registry.names(allowed)
+
+    def register_tool(
+        self,
+        name: str,
+        func: Callable[..., Any],
+        *,
+        description: str = "",
+        parameters: dict[str, Any] | None = None,
+        side_effects: bool = False,
+        idempotent: bool = True,
+        timeout_seconds: float | None = None,
+    ) -> None:
+        self.tools[name] = func
+        self._tool_registry.register_callable(
+            name,
+            func,
+            description=description,
+            parameters=parameters,
+            side_effects=side_effects,
+            idempotent=idempotent,
+            timeout_seconds=timeout_seconds,
+        )
+
+    def run_tool(
+        self,
+        name: str,
+        instruction: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        context = current_execution_context()
+        spec = self._tool_registry.get(name)
+        call_key = (name, instruction)
+        if (
+            context is not None
+            and spec.side_effects
+            and not spec.idempotent
+            and call_key in context.tool_calls
+        ):
+            raise ValueError(f"Refusing to retry non-idempotent tool: {name}")
+        result = self._tool_registry.run(name, instruction, arguments=arguments)
+        if context is not None:
+            context.tool_calls.add(call_key)
+            context.record_trace(
+                {
+                    "type": "tool",
+                    "intent": name,
+                    "status": "ok",
+                    "side_effects": spec.side_effects,
+                }
+            )
+        return result
 
     def prompt(
         self,
@@ -347,77 +558,60 @@ class AIProviderBase(ProviderBase):
         forced_intent = str(kwargs.get("intent") or "").strip()
         forced_format = str(kwargs.get("output_type") or "").strip()
         forced_tier = str(kwargs.get("tier") or "").strip()
+        forced_model = str(kwargs.get("model") or "").strip()
         if forced_intent:
             _require_choice(
                 forced_intent,
-                [*self.available_intents, *self.tools],
+                [*self.available_intents, *self._available_tool_names()],
                 "intent",
             )
         if forced_format:
             _require_choice(forced_format, self.available_formats, "format")
         if forced_tier:
             _require_choice(forced_tier, ["light", "balanced", "heavy"], "tier")
-        steps: list[dict[str, Any]] = []
-        current_instruction = instruction
+
+        from aiproviders.agent import Agent
+        from aiproviders.contracts import RunRequest
+
         self._memory = {"history": [], "state": {}}
         self._usage = {
             "input_tokens": 0,
             "output_tokens": 0,
             "total_tokens": 0,
-            "total_cost": 0.0,
+            "total_cost": None,
             "steps": [],
         }
-
-        for step in range(max_steps):
-            if forced_intent:
-                intent = forced_intent
-                output_type = forced_format or "text"
-            else:
-                plan = self.plan(
-                    current_instruction,
-                    conversation=conversation,
-                    context=context,
-                    tier=forced_tier or None,
-                )
-                intent = plan.get("intent", "generate")
-                output_type = forced_format or plan.get("format", "json")
-
-            result = self.execute(
-                intent=intent,
-                instruction=current_instruction,
-                conversation=conversation,
-                context=context,
-                output_type=output_type,
-                tier=forced_tier or None,
-            )
-
-            self._memory["history"].append(
-                {
-                    "intent": intent,
-                    "format": output_type,
-                    "instruction": current_instruction,
-                    "result": result,
-                }
-            )
-
-            steps.append(
-                {
-                    "step": step + 1,
-                    "intent": intent,
-                    "format": output_type,
-                    "result": result,
-                }
-            )
-
-            next_instruction = result.get("next") if isinstance(result, dict) else None
-            if not next_instruction:
-                return {
-                    "result": result,
-                    "steps": steps,
-                    "memory": self._memory,
-                    "usage": self._usage,
-                }
-
-            current_instruction = next_instruction
-
-        raise RuntimeError("Max steps reached")
+        request = RunRequest(
+            instruction=instruction,
+            conversation=conversation,
+            intent=forced_intent or None,
+            model=forced_model or None,
+            tier=forced_tier or None,
+            output_type=forced_format or None,
+            context=context,
+            request_id=str(kwargs.get("request_id") or "") or None,
+        )
+        result = Agent(self).run(
+            request,
+            max_steps=max_steps,
+            budget=kwargs.get("budget"),
+            forced_intent=forced_intent,
+            forced_format=forced_format,
+            forced_tier=forced_tier,
+            forced_model=forced_model,
+        )
+        payload = result.as_prompt_payload()
+        if result.status != "completed":
+            payload["status"] = result.status
+        self._usage = {
+            "input_tokens": payload["usage"].get("input_tokens", 0),
+            "output_tokens": payload["usage"].get("output_tokens", 0),
+            "total_tokens": payload["usage"].get("total_tokens", 0),
+            "total_cost": payload["usage"].get("total_cost"),
+            "steps": list(payload["usage"].get("steps") or []),
+        }
+        self._memory = {
+            "history": list(payload["memory"]["history"]),
+            "state": dict(payload["memory"]["state"]),
+        }
+        return payload

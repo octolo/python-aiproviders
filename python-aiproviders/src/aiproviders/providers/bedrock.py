@@ -46,13 +46,21 @@ class BedrockProvider(StructuredChatMixin, AIProviderBase):
     display_name = "AWS Bedrock"
     description = "Amazon Bedrock is a provider of AI services."
     required_packages = ["boto3"]
-    config_keys = ["API_KEY", "REGION", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY"]
+    config_keys = [
+        "API_KEY",
+        "REGION",
+        "ACCESS_KEY_ID",
+        "SECRET_ACCESS_KEY",
+        "MODEL_LIGHT",
+        "MODEL_BALANCED",
+        "MODEL_HEAVY",
+    ]
     config_prefix = "BEDROCK"
     config_defaults = {
         "REGION": "us-east-1",
     }
     model_ids = ["amazon.nova-micro-v1:0", "amazon.nova-lite-v1:0"]
-    models = {
+    model_tiers = {
         "light": "amazon.nova-micro-v1:0",
         "balanced": "amazon.nova-micro-v1:0",
         "heavy": "amazon.nova-lite-v1:0",
@@ -121,9 +129,7 @@ class BedrockProvider(StructuredChatMixin, AIProviderBase):
 
     def _client_kwargs(self) -> dict[str, Any]:
         kwargs: dict[str, Any] = {"region_name": self._region()}
-        api_key = self._api_key_value()
-        if api_key:
-            os.environ.setdefault("AWS_BEARER_TOKEN_BEDROCK", api_key)
+        if self._api_key_value():
             return kwargs
         access_key = self._access_key_id()
         secret_key = self._secret_access_key()
@@ -139,14 +145,68 @@ class BedrockProvider(StructuredChatMixin, AIProviderBase):
                 kwargs["aws_session_token"] = session_token
         return kwargs
 
+    def _client_identity(self) -> tuple[str, ...]:
+        return (
+            self._region(),
+            self._api_key_value(),
+            self._access_key_id(),
+            self._secret_access_key(),
+            str(
+                self._get_config_or_env("SESSION_TOKEN")
+                or os.getenv("AWS_SESSION_TOKEN")
+                or ""
+            ),
+            str(os.getenv("AWS_PROFILE") or ""),
+        )
+
+    def _bearer_session(self, api_key: str) -> Any:
+        boto3 = self._boto3()
+        import botocore.session
+        from botocore.config import Config
+        from botocore.tokens import FrozenAuthToken, TokenProviderChain
+
+        class _StaticBedrockBearerTokenProvider:
+            METHOD = "aiproviders-bedrock-bearer"
+
+            def __init__(self, token: str) -> None:
+                self._token = token
+
+            def load_token(self, **kwargs: Any) -> Any:
+                if kwargs.get("signing_name") != "bedrock":
+                    return None
+                return FrozenAuthToken(self._token)
+
+        botocore_session = botocore.session.Session()
+        botocore_session.register_component(
+            "token_provider",
+            TokenProviderChain(providers=[_StaticBedrockBearerTokenProvider(api_key)]),
+        )
+        return boto3.Session(botocore_session=botocore_session), Config(
+            signature_version="bearer"
+        )
+
+    def _create_client(self, service: str) -> Any:
+        api_key = self._api_key_value()
+        if api_key:
+            session, config = self._bearer_session(api_key)
+            return session.client(
+                service,
+                region_name=self._region(),
+                config=config,
+            )
+        return self._boto3().client(service, **self._client_kwargs())
+
     def _client(self, service: str) -> Any:
+        identity = self._client_identity()
         cached = getattr(self, f"_{service}_client", None)
-        if cached is not None:
+        cached_identity = getattr(self, f"_{service}_client_identity", None)
+        if cached is not None and cached_identity == identity:
             return cached
         if not self._has_credentials():
             raise NoTokenError("Missing API_KEY for provider bedrock")
-        client = self._boto3().client(service, **self._client_kwargs())
+        client = self._create_client(service)
         setattr(self, f"_{service}_client", client)
+        setattr(self, f"_{service}_client_identity", identity)
         return client
 
     def get_models(self, **kwargs: Any) -> list[dict[str, Any]]:
@@ -172,6 +232,8 @@ class BedrockProvider(StructuredChatMixin, AIProviderBase):
         *,
         json_schema: dict[str, Any] | None = None,
         schema_name: str = "Response",
+        model: str | None = None,
+        max_output_tokens: int | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         system = [
             {"text": item["content"]}
@@ -187,10 +249,13 @@ class BedrockProvider(StructuredChatMixin, AIProviderBase):
                 {"role": role, "content": [{"text": item.get("content", "")}]}
             )
         request: dict[str, Any] = {
-            "modelId": self.active_model,
+            "modelId": self._resolve_model(model),
             "messages": converse_messages
             or [{"role": "user", "content": [{"text": ""}]}],
-            "inferenceConfig": {"temperature": 0.0, "maxTokens": 4096},
+            "inferenceConfig": {
+                "temperature": 0.0,
+                "maxTokens": max_output_tokens or 4096,
+            },
         }
         if system:
             request["system"] = system
@@ -216,6 +281,6 @@ class BedrockProvider(StructuredChatMixin, AIProviderBase):
             "input_tokens": usage_raw.get("inputTokens", 0) or 0,
             "output_tokens": usage_raw.get("outputTokens", 0) or 0,
             "total_tokens": usage_raw.get("totalTokens", 0) or 0,
-            "total_cost": 0.0,
+            "total_cost": None,
         }
         return content, usage

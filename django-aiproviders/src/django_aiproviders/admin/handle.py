@@ -3,35 +3,97 @@
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
 
-from django_aiproviders.models import Handle
+from django_aiproviders.models import Handle, HandleStep
+from django_aiproviders.scope import user_has_trace_access
+
+
+class HandleStepInline(admin.TabularInline):
+    model = HandleStep
+    extra = 0
+    can_delete = False
+    readonly_fields = [
+        "order",
+        "event_type",
+        "attempt",
+        "intent",
+        "provider",
+        "model_name",
+        "tier",
+        "duration_ms",
+        "usage",
+        "cost",
+        "status",
+        "error",
+        "input_excerpt",
+        "output_excerpt",
+    ]
 
 
 @admin.register(Handle)
 class HandleAdmin(admin.ModelAdmin):
     """Admin for Handle traces."""
 
-    list_display = ["id", "provider", "model_name", "instruction_short", "input_tokens", "output_tokens", "total_tokens_display", "created_at"]
+    inlines = [HandleStepInline]
+
+    list_display = [
+        "id",
+        "provider",
+        "model_name",
+        "instruction_short",
+        "status",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens_display",
+        "created_at",
+    ]
     list_filter = ["provider", "model_name", "created_at"]
     search_fields = ["instruction", "provider", "model_name"]
     readonly_fields = ["created_at"]
     fieldsets = [
-        (None, {"fields": ["provider", "model_name", "instruction", ]}),
-        (_("Enhanced"), {"fields": ["conversation", "context"]}),
+        (
+            None,
+            {
+                "fields": [
+                    "provider",
+                    "model_name",
+                    "instruction",
+                ]
+            },
+        ),
+        (
+            _("Enhanced"),
+            {
+                "fields": [
+                    "conversation",
+                    "conversation_ref",
+                    "triggering_message",
+                    "run_id",
+                    "request_id",
+                    "status",
+                    "error",
+                    "context",
+                ]
+            },
+        ),
         (_("Tokens"), {"fields": ["input_tokens", "output_tokens"]}),
         (_("Response"), {"fields": ["response"]}),
         (_("Timestamps"), {"fields": ["created_at"]}),
     ]
 
+    def has_module_permission(self, request):
+        return user_has_trace_access(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        return user_has_trace_access(request.user)
+
+    @admin.display(description=_("Instruction"))
     def instruction_short(self, obj):
         """Truncated question for list display."""
         if len(obj.instruction) > 50:
             return obj.instruction[:50] + "..."
         return obj.instruction
 
-    instruction_short.short_description = _("Instruction")
-
+    @admin.display(description=_("Total tokens"))
     def total_tokens_display(self, obj):
         """Total tokens for list display."""
         return obj.total_tokens
-
-    total_tokens_display.short_description = _("Total tokens")

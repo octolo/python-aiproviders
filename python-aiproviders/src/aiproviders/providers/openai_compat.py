@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .chat import StructuredChatMixin
 from .http import HTTP_TIMEOUT_SECONDS
@@ -18,6 +18,11 @@ def validate_http_url(url: str) -> str:
 
 class OpenAICompatMixin(StructuredChatMixin):
     """Chat-completions path used by OpenAI-compatible providers."""
+
+    if TYPE_CHECKING:
+        config_keys: list[str]
+
+        def _get_config_or_env(self, key: str) -> Any: ...
 
     def _base_url(self) -> str | None:
         if "BASE_URL" not in getattr(self, "config_keys", []):
@@ -66,12 +71,16 @@ class OpenAICompatMixin(StructuredChatMixin):
         *,
         json_schema: dict[str, Any] | None = None,
         schema_name: str = "Response",
+        model: str | None = None,
+        max_output_tokens: int | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         create_kw: dict[str, Any] = {
-            "model": self.active_model,
+            "model": self._resolve_model(model),
             "messages": messages,
             "temperature": 0.0,
         }
+        if max_output_tokens:
+            create_kw["max_tokens"] = max_output_tokens
         if json_schema:
             create_kw["response_format"] = self._wrap_schema(json_schema, schema_name)
         response = self.client.chat.completions.create(**create_kw)
@@ -83,6 +92,6 @@ class OpenAICompatMixin(StructuredChatMixin):
                 "input_tokens": getattr(raw, "prompt_tokens", 0) or 0,
                 "output_tokens": getattr(raw, "completion_tokens", 0) or 0,
                 "total_tokens": getattr(raw, "total_tokens", 0) or 0,
-                "total_cost": 0.0,
+                "total_cost": None,
             }
         return content, usage

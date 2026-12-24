@@ -32,7 +32,7 @@ def test_llama_chat_answers_in_plain_text(monkeypatch):
     result = provider._chat_completion(
         "chat",
         instruction="tu t'appelles comment",
-        output_type="json",
+        output_type="text",
     )
 
     assert seen["schema"] is None

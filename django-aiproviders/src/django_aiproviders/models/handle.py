@@ -49,15 +49,43 @@ class Handle(models.Model):
         verbose_name=_("Response"),
         help_text=_("Response from the provider"),
     )
+    conversation_ref = models.ForeignKey(
+        "django_aiproviders.Conversation",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="handles",
+        verbose_name=_("Conversation"),
+    )
+    triggering_message = models.ForeignKey(
+        "django_aiproviders.Message",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="triggered_handles",
+        verbose_name=_("Triggering message"),
+    )
+    run_id = models.CharField(max_length=64, blank=True, default="")
+    request_id = models.CharField(max_length=80, blank=True, default="")
+    status = models.CharField(max_length=20, default="completed")
+    error = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(
         auto_now_add=True,
         verbose_name=_("Created at"),
     )
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = _("Handle")
         verbose_name_plural = _("Handles")
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["conversation_ref", "request_id"],
+                condition=~models.Q(request_id=""),
+                name="aiproviders_handle_conversation_request",
+            )
+        ]
 
     def __str__(self) -> str:
         text = self.instruction or ""

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from clicommands.commands.args import parse_args_from_config
 from clicommands.commands.base import Command
 
@@ -24,22 +26,32 @@ _CONFIG_KEYS = {
 }
 
 
-def _llama_install_command(args: list[str]) -> bool:
-    parsed = parse_args_from_config(args, _ARG_CONFIG, prog="llama_install")
-    provider = LlamaProvider()
-    config = {
+def _llama_config(parsed: dict[str, Any]) -> dict[str, Any]:
+    return {
         target: parsed.get(source)
         for source, target in _CONFIG_KEYS.items()
         if parsed.get(source)
     }
+
+
+def _llama_name(parsed: dict[str, Any]) -> str:
+    name = str(parsed.get("name") or "")
+    if name:
+        return name
+    positionals = parsed.get("args") or []
+    if positionals:
+        return str(positionals[0])
+    return ""
+
+
+def _llama_install_command(args: list[str]) -> bool:
+    parsed = parse_args_from_config(args, _ARG_CONFIG, prog="llama_install")
+    provider = LlamaProvider()
+    config = _llama_config(parsed)
     if config:
         provider.configure(config)
-    name = parsed.get("name") or ""
-    positionals = parsed.get("args") or []
-    if not name and positionals:
-        name = str(positionals[0])
     try:
-        paths = provider.install(name or None)
+        paths = provider.install(_llama_name(parsed) or None)
     except (OSError, ValueError) as exc:
         print(exc)
         return False

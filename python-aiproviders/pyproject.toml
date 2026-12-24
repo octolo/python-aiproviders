@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aiproviders"
-version = "0.2.0"
+version = "0.5.0"
 description = "Python library for AI provider management. Provides a unified interface to AI providers using ProviderKit."
 readme = "README.md"
 requires-python = ">=3.10"

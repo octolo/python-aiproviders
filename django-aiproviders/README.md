@@ -25,11 +25,25 @@ urlpatterns = [
 
 The widget is injected on admin pages through `templates/admin/base_site.html`. Prompt, widget, and assistant views require a staff session.
 
+`GET /aiproviders/prompt/` only displays the form. Running a prompt requires `POST` with CSRF. See the core notes in [python-aiproviders/docs/COMPAT_0.2.x.md](../python-aiproviders/docs/COMPAT_0.2.x.md).
+
 ## Endpoints
 
-- `/aiproviders/prompt/` — staff prompt page, or JSON with `?format=json` / POST
+- `/aiproviders/prompt/` — staff prompt page on GET; a prompt run requires POST with CSRF. Kept for transition; JSON responses include a deprecation notice.
 - `/aiproviders/widget/` — widget HTML fragment
 - `/aiproviders/assistant/` — staff demo page for the widget
+- `/aiproviders/conversations/` — create or list the current user's conversations
+- `/aiproviders/conversations/<id>/messages/` — load paginated history or send a new turn
+- `/aiproviders/conversations/<id>/export/` — export the owner conversation
+- `/aiproviders/runs/<run_id>/` — run status and usage
+
+The widget stores only an opaque `conversation_id` in `sessionStorage` and reloads messages from the server. See [python-aiproviders/docs/CONVERSATIONS.md](../python-aiproviders/docs/CONVERSATIONS.md).
+
+```bash
+python manage.py summarize_conversations
+```
+
+This compact command writes a versioned summary and keeps every original message.
 
 ## Configuration
 
