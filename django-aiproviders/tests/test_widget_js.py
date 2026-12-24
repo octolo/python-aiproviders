@@ -24,3 +24,10 @@ def test_widget_js_escapes_errors_and_skips_passwords():
     assert "AIPROVIDERS_COMPARE_MODE" in source
     assert "first: !compareMode" in source
     assert "sending = true" in source
+    assert "AIPROVIDERS_PROFILES_URL" in source
+    assert "fillProfileControls(inline, profiles, null)" in source
+    assert "assistant_profile" in source
+    assert "skill_input" in source
+    assert "requires_input" in source
+    assert 'method: "PATCH"' in source
+    assert "localStorage" not in source

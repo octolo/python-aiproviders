@@ -2,7 +2,7 @@ from typing import Any
 
 from . import AIProviderBase
 from .chat import StructuredChatMixin
-from .http import HTTP_TIMEOUT_SECONDS, request_json
+from .http import HTTP_TIMEOUT_SECONDS, http_timeout, request_json
 
 ANTHROPIC_API_URL = "https://api.anthropic.com/v1"
 ANTHROPIC_VERSION = "2023-06-01"
@@ -34,7 +34,7 @@ class AnthropicProvider(StructuredChatMixin, AIProviderBase):
         payload = request_json(
             f"{ANTHROPIC_API_URL}/models",
             headers=self._headers(),
-            timeout=HTTP_TIMEOUT_SECONDS,
+            timeout=http_timeout(HTTP_TIMEOUT_SECONDS),
         )
         models = []
         for item in payload.get("data", []):
@@ -96,7 +96,7 @@ class AnthropicProvider(StructuredChatMixin, AIProviderBase):
             method="POST",
             headers=self._headers(),
             payload=body,
-            timeout=HTTP_TIMEOUT_SECONDS,
+            timeout=http_timeout(HTTP_TIMEOUT_SECONDS),
         )
         content = ""
         for block in payload.get("content", []):

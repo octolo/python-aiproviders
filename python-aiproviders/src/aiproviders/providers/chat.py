@@ -14,14 +14,16 @@ from aiproviders.contracts import LLMRequest, LLMResponse, ModelSpec
 from aiproviders.exceptions import (
     InvalidStructuredResponseError,
     NoTokenError,
+    StructuredOutputError,
     StructuredParseError,
 )
 from aiproviders.pricing import estimate_cost, lookup_price
+from aiproviders.runtime import current_execution_context
 from aiproviders.schema import validate_json_schema
 
 _PLACEHOLDER = re.compile(r"\{\{([A-Za-z0-9_]+)\}\}")
 MODEL_TIERS = ("light", "balanced", "heavy")
-_LIGHT_INTENTS = {"planner", "classify"}
+_LIGHT_INTENTS = {"planner", "classify", "skill_selector"}
 _ACTIVE_TIER: ContextVar[str | None] = ContextVar(
     "aiproviders_active_tier", default=None
 )
@@ -315,8 +317,14 @@ class StructuredChatMixin:
         token = _ACTIVE_TIER.set(tier)
         model_token = _ACTIVE_MODEL.set(requested_model or None)
         try:
+            context = current_execution_context()
+            if context is not None:
+                context.last_tier = tier
+                context.last_model = self.active_model
             if intent_type == "planner":
                 return self._planner(**payload)
+            if intent_type == "skill_selector":
+                return self._skill_selector(**payload)
             if intent_type == "classify":
                 return self._classify(**payload)
             if intent_type == "generate":
@@ -361,19 +369,44 @@ class StructuredChatMixin:
                 name, fmt_name
             )
 
-        messages = self._render_messages(format_data, kwargs)
+        from aiproviders.skills.compose import compose_messages
+
+        messages = compose_messages(
+            self._render_messages(format_data, kwargs),
+            action_name=name,
+        )
         content, usage = self._complete_chat(
             messages,
             json_schema=schema,
             schema_name=schema_name or f"{name.title()}Response",
             model=self.active_model,
+            max_output_tokens=self._budgeted_output_tokens(),
         )
-        return self._parse_content(
-            content,
-            usage=usage,
-            output_type=fmt_name,
-            schema=schema,
-        )
+        try:
+            return self._parse_content(
+                content,
+                usage=usage,
+                output_type=fmt_name,
+                schema=schema,
+            )
+        except StructuredOutputError as exc:
+            if usage and not getattr(exc, "usage", None):
+                exc.usage = usage
+            raise
+
+    def _budgeted_output_tokens(self) -> int | None:
+        declared = self.max_output_tokens_for(self.active_model)
+        context = current_execution_context()
+        remaining = None
+        if context is not None and context.budget.get("max_tokens") is not None:
+            used = int(context.aggregated_usage().get("total_tokens") or 0)
+            reserved = int(getattr(context, "reserved_input_tokens", 0) or 0)
+            remaining = max(0, int(context.budget["max_tokens"]) - used - reserved)
+        if declared is None:
+            return remaining
+        if remaining is None:
+            return declared
+        return min(int(declared), remaining)
 
     def _parse_content(
         self,
@@ -417,6 +450,17 @@ class StructuredChatMixin:
         payload["intents"] = intents
         payload["formats"] = formats
         return self._chat_completion("planner", schema=schema_planner, **payload)
+
+    def _skill_selector(self, **kwargs: Any) -> dict[str, Any]:
+        payload = dict(kwargs)
+        payload["output_type"] = "json"
+        schema = self.get_schema("skill_selector.schema")
+        return self._chat_completion(
+            "skill_selector",
+            schema=schema,
+            schema_name="SkillSelectorResponse",
+            **payload,
+        )
 
     def _classify(self, **kwargs: Any) -> dict[str, Any]:
         labels = _normalize_labels(

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from .chat import StructuredChatMixin
-from .http import HTTP_TIMEOUT_SECONDS
+from .http import HTTP_TIMEOUT_SECONDS, http_timeout
 from .http import validate_http_url as validate_provider_url
 
 
@@ -41,7 +41,7 @@ class OpenAICompatMixin(StructuredChatMixin):
 
         kwargs: dict[str, Any] = {
             "api_key": self._api_key(),
-            "timeout": HTTP_TIMEOUT_SECONDS,
+            "timeout": http_timeout(HTTP_TIMEOUT_SECONDS),
         }
         base_url = self._base_url()
         if base_url:
@@ -83,6 +83,7 @@ class OpenAICompatMixin(StructuredChatMixin):
             create_kw["max_tokens"] = max_output_tokens
         if json_schema:
             create_kw["response_format"] = self._wrap_schema(json_schema, schema_name)
+        create_kw["timeout"] = http_timeout(HTTP_TIMEOUT_SECONDS)
         response = self.client.chat.completions.create(**create_kw)
         content = response.choices[0].message.content or ""
         usage = None

@@ -30,7 +30,7 @@ class Command(BaseCommand):
             scope = ConversationScope(
                 owner_id=conversation.owner_id, scope=conversation.scope
             )
-            usage = service.compact(conversation, scope, backend=backend)
+            usage = service.compact(conversation, scope, backend=backend, force=True)
             if usage is not None:
                 compacted += 1
                 self.stdout.write(

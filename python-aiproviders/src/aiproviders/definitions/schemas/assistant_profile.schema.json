@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiproviders.local/schemas/assistant_profile.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "slug",
+    "version",
+    "name",
+    "description",
+    "role",
+    "skills",
+    "selection"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "slug": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
+    "version": {"type": "integer", "minimum": 1},
+    "name": {"type": "string", "minLength": 1, "maxLength": 150},
+    "description": {"type": "string", "minLength": 1, "maxLength": 500},
+    "role": {"$ref": "#/$defs/ref"},
+    "skills": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {"$ref": "#/$defs/ref"}
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "min_confidence", "allow_no_skill"],
+      "properties": {
+        "mode": {"enum": ["auto", "manual", "none"]},
+        "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "allow_no_skill": {"type": "boolean"}
+      }
+    },
+    "tools": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"}
+    },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_providers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 63}
+        },
+        "routes": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/route"}
+        },
+        "max_steps": {"type": "integer", "minimum": 1, "maximum": 32},
+        "max_attempts": {"type": "integer", "minimum": 1, "maximum": 8},
+        "deadline_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "max_tokens": {"type": "integer", "minimum": 1},
+        "max_cost": {"type": "number", "minimum": 0}
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summarization": {"type": "boolean"},
+        "summary_threshold": {"type": "number", "minimum": 0, "maximum": 1},
+        "min_recent_messages": {"type": "integer", "minimum": 0, "maximum": 100}
+      }
+    },
+    "metadata": {"type": "object"}
+  },
+  "$defs": {
+    "ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slug", "version"],
+      "properties": {
+        "slug": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
+        "version": {"type": "integer", "minimum": 1}
+      }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tier": {"enum": ["light", "balanced", "heavy"]},
+        "provider": {"type": "string", "minLength": 1, "maxLength": 63},
+        "model": {"type": "string", "minLength": 1, "maxLength": 150},
+        "requires": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 63}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "slug": "legal_assistant",
+  "version": 1,
+  "name": "Assistant juridique du cabinet",
+  "description": "Analyse et rédaction de projets de documents juridiques.",
+  "role": {"slug": "lawyer", "version": 1},
+  "skills": [
+    {"slug": "contract_analysis", "version": 1},
+    {"slug": "legal_drafting", "version": 1}
+  ],
+  "selection": {
+    "mode": "auto",
+    "min_confidence": 0.65,
+    "allow_no_skill": true
+  },
+  "tools": ["legal_search"],
+  "routing": {
+    "routes": {
+      "skill_selector": {"tier": "light", "requires": ["structured_json"]},
+      "planner": {"tier": "light", "requires": ["structured_json"]},
+      "extract": {"tier": "light"},
+      "analyze": {"tier": "heavy"},
+      "verify": {"tier": "balanced"},
+      "summarize": {"tier": "balanced"},
+      "conversation_summary": {"tier": "light", "requires": ["structured_json"]}
+    },
+    "max_steps": 8,
+    "max_attempts": 2,
+    "deadline_seconds": 90,
+    "max_tokens": 12000
+  },
+  "memory": {
+    "summarization": true,
+    "summary_threshold": 0.7,
+    "min_recent_messages": 8
+  }
+}

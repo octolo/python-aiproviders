@@ -47,7 +47,10 @@ def test_prompt_html_query_link_is_valid(staff_client):
 
 def test_extract_content_keeps_usage_from_direct_payload():
     content, usage = _extract_content_and_usage(
-        {"content": "hello", "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3}}
+        {
+            "content": "hello",
+            "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3},
+        }
     )
     assert content == "hello"
     assert usage["total_tokens"] == 3
@@ -195,7 +198,10 @@ def test_provider_admin_test_form_runs_prompt(staff_client, monkeypatch):
     assert captured["instruction"] == "ping"
     assert captured["model"] == "gpt-4.1-mini"
     assert handle.model_name == "gpt-4.1-mini"
-    assert f"/admin/django_aiproviders/handle/{handle.pk}/change/" in post_response["Location"]
+    assert (
+        f"/admin/django_aiproviders/handle/{handle.pk}/change/"
+        in post_response["Location"]
+    )
 
 
 def test_admin_pages_include_widget_assets(staff_client):

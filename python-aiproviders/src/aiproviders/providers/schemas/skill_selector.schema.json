@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "skill_slug": {"type": ["string", "null"]},
+    "skill_version": {"type": ["integer", "null"], "minimum": 1},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+  },
+  "required": ["skill_slug", "skill_version", "confidence"],
+  "additionalProperties": false
+}

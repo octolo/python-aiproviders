@@ -187,11 +187,14 @@ def _step_from_trace(handle: Handle, item: dict[str, Any], index: int) -> Handle
         tier=str(item.get("tier") or "")[:20],
         duration_ms=int(duration) if duration not in (None, "") else None,
         usage=usage,
-        cost=item.get("cost") if item.get("cost") is not None else item.get("total_cost"),
+        cost=item.get("cost")
+        if item.get("cost") is not None
+        else item.get("total_cost"),
         status=str(item.get("status") or "ok")[:20],
         error=error_payload,
         input_excerpt=_excerpt(item.get("input") or item.get("instruction")),
         output_excerpt=_excerpt(item.get("output") or item.get("result")),
+        skill_step_id=str(item.get("skill_step_id") or "")[:63],
     )
 
 
@@ -200,4 +203,6 @@ def _excerpt(value: Any) -> str:
         return ""
     if isinstance(value, str):
         return _clip(value, MAX_CONTEXT_VALUE_CHARS)
-    return _clip(json.dumps(value, ensure_ascii=False, default=str), MAX_CONTEXT_VALUE_CHARS)
+    return _clip(
+        json.dumps(value, ensure_ascii=False, default=str), MAX_CONTEXT_VALUE_CHARS
+    )

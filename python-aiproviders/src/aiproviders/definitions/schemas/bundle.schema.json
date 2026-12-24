@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiproviders.local/schemas/bundle.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "roles", "skills", "profiles"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "roles": {"type": "array", "items": {"type": "object"}},
+    "skills": {"type": "array", "items": {"type": "object"}},
+    "profiles": {"type": "array", "items": {"type": "object"}}
+  }
+}

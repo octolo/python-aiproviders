@@ -15,7 +15,7 @@ from .chat import StructuredChatMixin
 from .http import validate_http_url
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
-_JSON_ACTIONS = {"planner", "classify"}
+_JSON_ACTIONS = {"planner", "classify", "skill_selector"}
 _SPECIAL_TOKEN = re.compile(r"<\|[^|>]+?\|>")
 _REPO_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$")
 _GGUF_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,180}\.gguf$")
@@ -99,7 +99,7 @@ class LlamaProvider(StructuredChatMixin, AIProviderBase):
         return list(self.supported_formats)
 
     def capabilities(self) -> frozenset[str]:
-        return frozenset({"chat", "structured_json"})
+        return frozenset({"chat"})
 
     def context_window_for(self, model_id: str) -> int | None:
         return self._int_option("N_CTX", 4096)

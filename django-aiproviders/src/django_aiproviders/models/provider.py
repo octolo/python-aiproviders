@@ -36,3 +36,12 @@ class AIProviderModel(VirtualModel):
 
     def __str__(self) -> str:
         return self.display_name or self.name
+
+
+def _ensure_virtual_charfield_max_length(model, *, max_length: int = 255) -> None:
+    for field in model._meta.local_fields:
+        if field.get_internal_type() == "CharField" and field.max_length is None:
+            field.max_length = max_length
+
+
+_ensure_virtual_charfield_max_length(AIProviderModel)

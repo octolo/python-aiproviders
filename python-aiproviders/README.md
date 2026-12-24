@@ -55,6 +55,9 @@ aiproviders prompt --instruction "1 + 1" --chat
 # Choose the action and the answer format explicitly
 aiproviders prompt --instruction "1 + 1" --intent chat --output text
 
+# Resolve a business assistant from JSON definitions
+aiproviders prompt --instruction "Analyse ce contrat" --assistant-profile legal_assistant --skill contract_analysis --skill-input ./contract.json
+
 # List models from configured providers
 aiproviders models
 
@@ -183,6 +186,20 @@ result = Agent(
 
 A provider outside `allowed_providers` is never called. An explicit model is not replaced by a route. A strict `max_cost` budget refuses the next call when the accumulated cost is unknown.
 
+Business roles, skills, and assistant profiles can be loaded from JSON and resolved without calling a provider:
+
+```python
+from aiproviders.definitions import FilesystemRegistry, ProfileResolver
+
+registry = FilesystemRegistry()
+resolved = ProfileResolver(registry).resolve(
+    assistant_profile="legal_assistant",
+    skill="contract_analysis",
+)
+```
+
+See [docs/DEFINITIONS.md](docs/DEFINITIONS.md) and [docs/COMPAT_0.6.0.md](docs/COMPAT_0.6.0.md).
+
 See [docs/COMPAT_0.2.x.md](docs/COMPAT_0.2.x.md) and [docs/COMPAT_0.3.0.md](docs/COMPAT_0.3.0.md).
 
 ## Project Structure
@@ -195,6 +212,7 @@ python-aiproviders/
 │   │   ├── formats/       # Output type configs (json, html, text, xml, csv)
 │   │   └── schemas/       # JSON schemas for structured output
 │   ├── agent.py           # Agent, planner, executor
+│   ├── definitions/       # Role, skill, and profile contracts
 │   ├── routing.py         # Router and routing policy
 │   ├── tools.py           # Tool registry
 │   ├── commands/         # CLI commands
@@ -216,6 +234,10 @@ python-aiproviders/
 - [docs/purpose.md](docs/purpose.md) – Project purpose and goals
 - [docs/structure.md](docs/structure.md) – Project structure
 - [docs/agent.md](docs/agent.md) – Agent architecture (planner, loop, formats, schemas)
+- [docs/DEFINITIONS.md](docs/DEFINITIONS.md) – Role, skill, and assistant profile JSON
+- [docs/COMPAT_0.6.0.md](docs/COMPAT_0.6.0.md) – Role and skill execution notes
+- [docs/STABILIZATION.md](docs/STABILIZATION.md) – FIX-01 to FIX-10 status and limits
+- [docs/RAPPORT_ROLES_SKILLS.md](docs/RAPPORT_ROLES_SKILLS.md) – Closure report for roles and skills
 - [docs/development.md](docs/development.md) – Development guidelines
 - [docs/AI.md](docs/AI.md) – AI assistant guidelines
 

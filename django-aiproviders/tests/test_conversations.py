@@ -3,6 +3,7 @@ from importlib import import_module
 
 import pytest
 from django.contrib.auth.models import User
+from django.test import Client
 from django.urls import reverse
 from django_aiproviders.models import Conversation, Handle, Message
 
@@ -47,6 +48,37 @@ def _fake_prompt(monkeypatch, content="pong"):
 def test_conversation_routes_require_staff(client):
     response = client.get(reverse("aiproviders_conversations"))
     assert response.status_code == 302
+
+
+@pytest.mark.django_db
+def test_conversation_post_requires_csrf(staff_client):
+    _client, user = staff_client
+    csrf_client = Client(enforce_csrf_checks=True)
+    csrf_client.force_login(user)
+    denied = csrf_client.post(
+        reverse("aiproviders_conversations"),
+        data=json.dumps({"title": "CSRF"}),
+        content_type="application/json",
+    )
+    assert denied.status_code == 403
+    listed = csrf_client.get(reverse("aiproviders_conversations"))
+    assert listed.status_code == 200
+    csrf_client.get(reverse("aiproviders_assistant"))
+    token = csrf_client.cookies["csrftoken"].value
+    allowed = csrf_client.post(
+        reverse("aiproviders_conversations"),
+        data=json.dumps({"title": "CSRF"}),
+        content_type="application/json",
+        HTTP_X_CSRFTOKEN=token,
+    )
+    assert allowed.status_code == 201
+    conversation_id = allowed.json()["id"]
+    denied_turn = csrf_client.post(
+        reverse("aiproviders_conversation_messages", args=[conversation_id]),
+        data=json.dumps({"content": "Sans jeton", "request_id": "csrf-turn"}),
+        content_type="application/json",
+    )
+    assert denied_turn.status_code == 403
 
 
 def test_owner_can_create_send_and_reload_messages(staff_client, monkeypatch):

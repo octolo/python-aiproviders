@@ -2,122 +2,147 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+
 from aiproviders.exceptions import InvalidStructuredResponseError
+
+_ALLOWED_KEYWORDS = {
+    "$anchor",
+    "$comment",
+    "$defs",
+    "$dynamicAnchor",
+    "$dynamicRef",
+    "$id",
+    "$ref",
+    "$schema",
+    "$vocabulary",
+    "additionalProperties",
+    "allOf",
+    "anyOf",
+    "const",
+    "contains",
+    "contentEncoding",
+    "contentMediaType",
+    "contentSchema",
+    "default",
+    "dependentRequired",
+    "dependentSchemas",
+    "deprecated",
+    "description",
+    "else",
+    "enum",
+    "examples",
+    "exclusiveMaximum",
+    "exclusiveMinimum",
+    "format",
+    "if",
+    "items",
+    "maxContains",
+    "maximum",
+    "maxItems",
+    "maxLength",
+    "maxProperties",
+    "minContains",
+    "minimum",
+    "minItems",
+    "minLength",
+    "minProperties",
+    "multipleOf",
+    "not",
+    "oneOf",
+    "pattern",
+    "patternProperties",
+    "prefixItems",
+    "properties",
+    "propertyNames",
+    "readOnly",
+    "required",
+    "then",
+    "title",
+    "type",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+    "uniqueItems",
+    "writeOnly",
+}
 
 
 def validate_json_schema(instance: Any, schema: dict[str, Any] | None) -> None:
     """Raise InvalidStructuredResponseError when *instance* does not match *schema*."""
     if not schema:
         return
-    _validate(instance, schema, "$")
-
-
-def _validate(instance: Any, schema: dict[str, Any], path: str) -> None:
-    expected = schema.get("type")
-    if expected is not None and not _matches_type(instance, expected):
+    _ensure_supported_schema(schema, "$")
+    _ensure_finite_numbers(instance, "$")
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as exc:
         raise InvalidStructuredResponseError(
-            f"{path}: expected type {expected}, got {_type_name(instance)}"
-        )
-
-    if "enum" in schema and instance not in schema["enum"]:
+            f"Invalid JSON Schema: {exc.message}"
+        ) from exc
+    validator = Draft202012Validator(schema)
+    errors = sorted(validator.iter_errors(instance), key=lambda item: list(item.path))
+    if not errors:
+        return
+    error = errors[0]
+    path = "$" + "".join(
+        f"[{part}]" if isinstance(part, int) else f".{part}" for part in error.path
+    )
+    keyword = error.validator
+    if keyword == "maxLength":
         raise InvalidStructuredResponseError(
-            f"{path}: {instance!r} is not one of {schema['enum']!r}"
+            f"{path}: string is longer than maxLength {error.validator_value}"
         )
+    raise InvalidStructuredResponseError(f"{path}: {error.message}")
 
+
+def _ensure_supported_schema(schema: Any, path: str) -> None:
+    if isinstance(schema, bool) or schema is None:
+        return
+    if not isinstance(schema, dict):
+        raise InvalidStructuredResponseError(f"{path}: schema must be an object")
+    for key, value in schema.items():
+        if key not in _ALLOWED_KEYWORDS:
+            raise InvalidStructuredResponseError(
+                f"{path}: unsupported schema keyword {key!r}"
+            )
+        if key in {"properties", "patternProperties", "dependentSchemas", "$defs"}:
+            if isinstance(value, dict):
+                for child_name, child in value.items():
+                    _ensure_supported_schema(child, f"{path}.{child_name}")
+        elif key in {
+            "items",
+            "additionalProperties",
+            "unevaluatedProperties",
+            "contains",
+            "propertyNames",
+            "not",
+            "if",
+            "then",
+            "else",
+            "contentSchema",
+        }:
+            _ensure_supported_schema(value, f"{path}.{key}")
+        elif key in {"allOf", "anyOf", "oneOf", "prefixItems"} and isinstance(
+            value, list
+        ):
+            for index, child in enumerate(value):
+                _ensure_supported_schema(child, f"{path}.{key}[{index}]")
+        elif key == "$ref" and isinstance(value, str) and not value.startswith("#"):
+            raise InvalidStructuredResponseError(
+                f"{path}: remote schema references are not allowed"
+            )
+
+
+def _ensure_finite_numbers(instance: Any, path: str) -> None:
+    if isinstance(instance, float) and not math.isfinite(instance):
+        raise InvalidStructuredResponseError(f"{path}: number must be finite")
     if isinstance(instance, dict):
-        _validate_object(instance, schema, path)
-    elif isinstance(instance, list) and "items" in schema:
-        item_schema = schema["items"]
-        if isinstance(item_schema, dict):
-            for index, item in enumerate(instance):
-                _validate(item, item_schema, f"{path}[{index}]")
-
-    if isinstance(instance, (int, float)) and not isinstance(instance, bool):
-        minimum = schema.get("minimum")
-        maximum = schema.get("maximum")
-        if minimum is not None and instance < minimum:
-            raise InvalidStructuredResponseError(
-                f"{path}: {instance} is less than minimum {minimum}"
-            )
-        if maximum is not None and instance > maximum:
-            raise InvalidStructuredResponseError(
-                f"{path}: {instance} is greater than maximum {maximum}"
-            )
-
-    min_length = schema.get("minLength")
-    if (
-        isinstance(instance, str)
-        and min_length is not None
-        and len(instance) < min_length
-    ):
-        raise InvalidStructuredResponseError(
-            f"{path}: string is shorter than minLength {min_length}"
-        )
-
-
-def _validate_object(
-    instance: dict[str, Any], schema: dict[str, Any], path: str
-) -> None:
-    properties = schema.get("properties") or {}
-    required = schema.get("required") or []
-    for key in required:
-        if key not in instance:
-            raise InvalidStructuredResponseError(
-                f"{path}: missing required property {key!r}"
-            )
-
-    additional = schema.get("additionalProperties", True)
-    for key, value in instance.items():
-        child = f"{path}.{key}"
-        if key in properties:
-            prop_schema = properties[key]
-            if isinstance(prop_schema, dict):
-                _validate(value, prop_schema, child)
-            continue
-        if additional is False:
-            raise InvalidStructuredResponseError(f"{path}: unexpected property {key!r}")
-        if isinstance(additional, dict):
-            _validate(value, additional, child)
-
-
-def _matches_type(instance: Any, expected: Any) -> bool:
-    names = expected if isinstance(expected, list) else [expected]
-    return any(_matches_one_type(instance, name) for name in names)
-
-
-def _matches_one_type(instance: Any, expected: str) -> bool:
-    if expected == "object":
-        return isinstance(instance, dict)
-    if expected == "array":
-        return isinstance(instance, list)
-    if expected == "string":
-        return isinstance(instance, str)
-    if expected == "boolean":
-        return isinstance(instance, bool)
-    if expected == "null":
-        return instance is None
-    if expected == "integer":
-        return isinstance(instance, int) and not isinstance(instance, bool)
-    if expected == "number":
-        return isinstance(instance, (int, float)) and not isinstance(instance, bool)
-    return True
-
-
-def _type_name(instance: Any) -> str:
-    if instance is None:
-        return "null"
-    if isinstance(instance, bool):
-        return "boolean"
-    if isinstance(instance, dict):
-        return "object"
-    if isinstance(instance, list):
-        return "array"
-    if isinstance(instance, str):
-        return "string"
-    if isinstance(instance, int):
-        return "integer"
-    if isinstance(instance, float):
-        return "number"
-    return type(instance).__name__
+        for key, value in instance.items():
+            _ensure_finite_numbers(value, f"{path}.{key}")
+    elif isinstance(instance, list):
+        for index, value in enumerate(instance):
+            _ensure_finite_numbers(value, f"{path}[{index}]")

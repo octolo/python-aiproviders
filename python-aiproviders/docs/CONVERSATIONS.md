@@ -44,4 +44,24 @@ To roll back, reverse that migration to `0001_initial`. Conversation rows create
 
 Apply `0003_handlestep` after `0002`. It only adds the `HandleStep` table. Reverse that migration to drop the steps. Existing Handle JSON traces stay in `Handle.response`.
 
-A running conversation returns HTTP 409. Quotas return HTTP 403. A second submit of the same `request_id` is idempotent.
+Apply `0004_conversation_profile_digest_and_more` after `0003`. It adds the role, skill, and profile tables plus nullable conversation and Handle references. Existing conversations and Handle rows stay intact and unpinned until an authorized `PATCH` attaches a profile. Reverse that migration to drop the new tables and reference fields.
+
+A running conversation returns HTTP 409. Quotas return HTTP 403. A second submit of the same `request_id` is idempotent. A different payload for that `request_id` is a conflict.
+
+Conversation `POST` requests require a CSRF token. A missing token returns HTTP 403.
+
+A forbidden backend or skill is rejected before a provider transport is called. The API returns HTTP 403.
+
+The default test suite uses SQLite. Concurrent locking is also covered on PostgreSQL when `AIPROVIDERS_TEST_POSTGRES=1` is set. SQLite alone cannot prove `select_for_update` isolation.
+
+## Assistant profiles
+
+`POST /aiproviders/conversations/` accepts an optional `assistant_profile` slug, `slug@version`, or `{slug, version}`. A slug without a version is resolved once to the latest published revision, then the exact profile, role, version, and digest are stored. Later profile publications do not change that pin.
+
+`GET /aiproviders/profiles/` returns the public catalog: names, descriptions, role, selection mode, and skill names. Instructions and secrets stay out of that response.
+
+`POST /aiproviders/conversations/<id>/messages/` accepts `skill` (`auto`, `none`, a slug, or `slug@version`) and `skill_input`. The selected skill is stored on the Handle for that turn. The next turn can choose another authorized skill. A workflow missing required input returns `requires_input` without running the steps.
+
+A conversation created without a profile keeps the legacy planner loop. A profile can be attached later with `PATCH` and `assistant_profile` only while the thread is still unpinned.
+
+The summarizer still runs `conversation_summary` without role or skill instructions. Profile memory and provider limits copied onto the conversation remain in force.

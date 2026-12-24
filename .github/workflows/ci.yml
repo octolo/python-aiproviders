@@ -206,6 +206,7 @@ jobs:
           from email.parser import BytesParser
 
           json_files = []
+          definition_files = []
           for wheel in sys.argv[1:]:
               with ZipFile(wheel) as archive:
                   metadata = [
@@ -216,10 +217,17 @@ jobs:
                   dist_name = BytesParser().parsebytes(archive.read(metadata[0]))["Name"]
                   if dist_name != "aiproviders":
                       continue
+                  names = archive.namelist()
                   json_files = [
                       name
-                      for name in archive.namelist()
+                      for name in names
                       if name.startswith("aiproviders/providers/")
+                      and name.endswith(".json")
+                  ]
+                  definition_files = [
+                      name
+                      for name in names
+                      if name.startswith("aiproviders/definitions/")
                       and name.endswith(".json")
                   ]
           if len(json_files) < 30:
@@ -228,12 +236,28 @@ jobs:
               )
           required = {
               "aiproviders/providers/actions/planner.json",
+              "aiproviders/providers/actions/skill_selector.json",
               "aiproviders/providers/formats/json.json",
               "aiproviders/providers/schemas/classify.schema.json",
+              "aiproviders/providers/schemas/skill_selector.schema.json",
           }
           missing = required - set(json_files)
           if missing:
               raise SystemExit(f"Wheel is missing JSON assets: {sorted(missing)}")
+          required_definitions = {
+              "aiproviders/definitions/schemas/role.schema.json",
+              "aiproviders/definitions/schemas/skill.schema.json",
+              "aiproviders/definitions/schemas/assistant_profile.schema.json",
+              "aiproviders/definitions/schemas/bundle.schema.json",
+              "aiproviders/definitions/defaults/roles/lawyer.json",
+              "aiproviders/definitions/defaults/skills/contract_analysis.json",
+              "aiproviders/definitions/defaults/profiles/legal_assistant.json",
+          }
+          missing_definitions = required_definitions - set(definition_files)
+          if missing_definitions:
+              raise SystemExit(
+                  f"Wheel is missing definition assets: {sorted(missing_definitions)}"
+              )
           PY
           python -m venv "$RUNNER_TEMP/wheel-test"
           unset PYTHONPATH
@@ -267,6 +291,13 @@ jobs:
           provider = OpenAIProvider()
           assert "system" in provider.get_action("planner")
           assert provider.get_schema("classify")["properties"]["classify"]
+
+          from aiproviders.definitions import DefinitionRef, FilesystemRegistry
+          registry = FilesystemRegistry()
+          profile = registry.get_profile(DefinitionRef("legal_assistant", 1))
+          assert profile.slug == "legal_assistant"
+          skill = registry.get_skill(DefinitionRef("contract_analysis", 1))
+          assert skill.mode == "workflow"
           PY
 
   maintainability:

@@ -9,7 +9,13 @@ class MetaProvider(OpenAICompatMixin, AIProviderBase):
     display_name = "Meta"
     description = "Meta is a provider of AI services."
     required_packages = ["openai"]
-    config_keys = ["API_KEY", "BASE_URL", "MODEL_LIGHT", "MODEL_BALANCED", "MODEL_HEAVY"]
+    config_keys = [
+        "API_KEY",
+        "BASE_URL",
+        "MODEL_LIGHT",
+        "MODEL_BALANCED",
+        "MODEL_HEAVY",
+    ]
     config_prefix = "META"
     config_defaults = {
         "BASE_URL": "https://api.llama.com/compat/v1",

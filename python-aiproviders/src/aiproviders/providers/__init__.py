@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from collections.abc import Callable
 from copy import deepcopy
 from functools import lru_cache
@@ -13,10 +14,12 @@ from providerkit.providers.base import ProviderBase
 from aiproviders.exceptions import (
     BudgetExceededError,
     NoTokenError,
+    StructuredOutputError,
     has_usable_llm_response,
     no_token_error_from,
 )
 from aiproviders.runtime import current_execution_context, current_llm_runner
+from aiproviders.summarization import estimate_tokens
 from aiproviders.tools import ToolRegistry
 
 _SAFE_JSON_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -42,12 +45,47 @@ def _usage_cost(usage: dict[str, Any]) -> float | None:
     return float(cost)
 
 
+def _elapsed_ms(started: float) -> int:
+    return max(0, int((time.monotonic() - started) * 1000))
+
+
+def _estimate_payload_tokens(payload: dict[str, Any]) -> int:
+    parts = [str(payload.get("instruction") or "")]
+    conversation = payload.get("conversation") or []
+    if isinstance(conversation, list):
+        for item in conversation:
+            if isinstance(item, dict):
+                parts.append(str(item.get("content") or ""))
+            else:
+                parts.append(str(item))
+    context = payload.get("context")
+    if context:
+        parts.append(str(context))
+    return sum(estimate_tokens(part) for part in parts)
+
+
+def _model_cost_unknown(provider: Any) -> bool:
+    spec_fn = getattr(provider, "get_model_spec", None)
+    if not callable(spec_fn):
+        return True
+    try:
+        spec = spec_fn()
+    except Exception:  # noqa: BLE001
+        return True
+    return getattr(spec, "price", None) is None
+
+
 def _merge_cost(current: float | None, addition: float | None) -> float | None:
     if addition is None:
         return None
     if current is None:
         return addition
     return current + addition
+
+
+def _optional_text(value: Any) -> str | None:
+    text = str(value or "").strip()
+    return text or None
 
 
 def _require_choice(value: str, choices: list[str], label: str) -> None:
@@ -299,18 +337,28 @@ class AIProviderBase(ProviderBase):
             }
         )
 
-    def _check_budget(self) -> None:
+    def _check_budget(self, payload: dict[str, Any] | None = None) -> None:
         context = current_execution_context()
         if context is None:
             return
         usage = context.aggregated_usage()
         max_tokens = context.budget.get("max_tokens")
-        if max_tokens is not None and usage["total_tokens"] >= int(max_tokens):
-            raise BudgetExceededError("Token budget exceeded")
+        if max_tokens is not None:
+            estimated = _estimate_payload_tokens(payload or {})
+            context.reserved_input_tokens = estimated
+            remaining = int(max_tokens) - int(usage["total_tokens"])
+            if remaining <= 0 or remaining <= estimated:
+                raise BudgetExceededError("Token budget exceeded")
         max_cost = context.budget.get("max_cost")
         if max_cost is None:
             return
+        if float(max_cost) <= 0:
+            raise BudgetExceededError("Cost budget exceeded")
         if usage["steps"] and usage["total_cost"] is None:
+            raise BudgetExceededError(
+                "Cost is unknown; monetary budget cannot be enforced"
+            )
+        if not usage["steps"] and _model_cost_unknown(self):
             raise BudgetExceededError(
                 "Cost is unknown; monetary budget cannot be enforced"
             )
@@ -324,11 +372,31 @@ class AIProviderBase(ProviderBase):
         intent = payload.get("type", "request")
         payload_copy = {**payload}
         context = current_execution_context()
-        self._check_budget()
+        self._check_budget(payload)
+        started = time.monotonic()
         try:
             response = self._run_llm_provider_impl(payload_copy)
         except NoTokenError as exc:
-            self._record_llm_trace(intent, payload, status="error", error=str(exc))
+            self._record_llm_trace(
+                intent,
+                payload,
+                status="error",
+                error=str(exc),
+                duration_ms=_elapsed_ms(started),
+            )
+            raise
+        except StructuredOutputError as exc:
+            usage = getattr(exc, "usage", None) or {}
+            if usage:
+                self._accumulate_usage(usage, intent=intent)
+            self._record_llm_trace(
+                intent,
+                payload,
+                status="error",
+                usage=usage,
+                error=str(exc),
+                duration_ms=_elapsed_ms(started),
+            )
             raise
         except Exception as exc:
             wrapped = no_token_error_from(
@@ -339,20 +407,31 @@ class AIProviderBase(ProviderBase):
                 payload,
                 status="error",
                 error=str(wrapped or exc),
+                duration_ms=_elapsed_ms(started),
             )
             if wrapped is not None:
                 raise wrapped from exc
             raise
         if not has_usable_llm_response(response):
             self._record_llm_trace(
-                intent, payload, status="error", error="returned no tokens"
+                intent,
+                payload,
+                status="error",
+                error="returned no tokens",
+                duration_ms=_elapsed_ms(started),
             )
             raise NoTokenError(
                 f"Provider {getattr(self, 'name', '')} returned no tokens"
             )
         usage = response.get("usage", {}) if isinstance(response, dict) else {}
         self._accumulate_usage(usage, intent=intent)
-        self._record_llm_trace(intent, payload, status="ok", usage=usage)
+        self._record_llm_trace(
+            intent,
+            payload,
+            status="ok",
+            usage=usage,
+            duration_ms=_elapsed_ms(started),
+        )
         if context is not None:
             context.attempts.append(
                 {
@@ -371,21 +450,29 @@ class AIProviderBase(ProviderBase):
         status: str,
         usage: dict[str, Any] | None = None,
         error: str | None = None,
+        duration_ms: int | None = None,
     ) -> None:
         context = current_execution_context()
         if context is None:
             return
+        usage_payload = dict(usage or {})
         event: dict[str, Any] = {
             "type": "llm",
             "intent": intent,
             "provider": str(getattr(self, "name", "") or ""),
-            "model": payload.get("model"),
-            "tier": payload.get("tier"),
+            "model": context.last_model or payload.get("model"),
+            "tier": context.last_tier or payload.get("tier"),
             "status": status,
-            "usage": usage or {},
+            "usage": usage_payload,
+            "attempt": len(context.attempts) + 1,
+            "duration_ms": duration_ms,
+            "cost": usage_payload.get("total_cost") if usage_payload else None,
         }
         if error:
             event["error"] = error
+        skill_step = getattr(context, "skill_step", None)
+        if skill_step is not None:
+            event["skill_step_id"] = skill_step.id
         context.record_trace(event)
 
     def _call_llm(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -413,7 +500,7 @@ class AIProviderBase(ProviderBase):
             "instruction": instruction,
             "conversation": conversation,
             "context": context,
-            "intents": [*self.available_intents, *self._available_tool_names()],
+            "intents": [*self._planner_intents(), *self._available_tool_names()],
             "formats": self.available_formats,
             "formats_descriptions": self.get_formats_descriptions(),
         }
@@ -440,7 +527,7 @@ class AIProviderBase(ProviderBase):
             raise ValueError("Planner intent is missing or invalid")
         _require_choice(
             intent,
-            [*self.available_intents, *self._available_tool_names()],
+            [*self._planner_intents(), *self._available_tool_names()],
             "intent",
         )
         if not isinstance(output_type, str) or not output_type.strip():
@@ -480,13 +567,21 @@ class AIProviderBase(ProviderBase):
             payload["tier"] = tier
         if model:
             payload["model"] = model
-        result = self._call_llm(payload)
-        return result if isinstance(result, dict) else {"result": result}
+        return self._call_llm(payload)
 
     def _default_output_type(self, intent: str) -> str:
         if intent == "classify":
             return "json"
         return "text"
+
+    def _planner_intents(self) -> list[str]:
+        context = current_execution_context()
+        allowed = (
+            getattr(context, "allowed_actions", None) if context is not None else None
+        )
+        if allowed is None:
+            return list(self.available_intents)
+        return [name for name in self.available_intents if name in allowed]
 
     def _available_tool_names(self) -> list[str]:
         context = current_execution_context()
@@ -590,8 +685,19 @@ class AIProviderBase(ProviderBase):
             output_type=forced_format or None,
             context=context,
             request_id=str(kwargs.get("request_id") or "") or None,
+            assistant_profile=_optional_text(kwargs.get("assistant_profile")),
+            role=_optional_text(kwargs.get("role")),
+            skill=_optional_text(kwargs.get("skill")),
+            skill_input=kwargs.get("skill_input"),
+            scope=kwargs.get("scope"),
         )
-        result = Agent(self).run(
+        result = Agent(
+            self,
+            registry=kwargs.get("registry"),
+            definitions_dir=_optional_text(kwargs.get("definitions_dir")),
+            allowed_skills=kwargs.get("allowed_skills"),
+            allowed_tools=kwargs.get("allowed_tools"),
+        ).run(
             request,
             max_steps=max_steps,
             budget=kwargs.get("budget"),

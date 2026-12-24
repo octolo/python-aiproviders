@@ -127,55 +127,72 @@ class DjangoMemoryStore:
         expected_version: int,
         scope: ConversationScope,
     ) -> ConversationSummary:
-        conversation = self.get_conversation(str(summary["conversation_id"]), scope)
-        if conversation.version != expected_version:
-            raise ValueError("Conversation version is stale")
-        previous = (
-            ConversationSummary.objects.filter(
-                conversation=conversation, status="complete"
+        with transaction.atomic():
+            conversation = (
+                Conversation.objects.select_for_update()
+                .filter(pk=summary["conversation_id"])
+                .first()
             )
-            .order_by("-covered_through_seq", "-created_at")
-            .first()
-        )
-        covered_through = int(summary["covered_through_seq"])
-        if previous is not None and previous.covered_through_seq >= covered_through:
-            return previous
-        expected_through = summary.get("expected_covered_through")
-        if (
-            expected_through is not None
-            and previous is not None
-            and previous.covered_through_seq != int(expected_through)
-        ):
-            raise ValueError("Summary coverage is stale")
-        return ConversationSummary.objects.create(
-            conversation=conversation,
-            covered_from_seq=int(summary.get("covered_from_seq") or 1),
-            covered_through_seq=int(summary["covered_through_seq"]),
-            content=str(summary.get("content") or ""),
-            previous_summary=previous,
-            source_version=conversation.version,
-            status=str(summary.get("status") or "complete"),
-            prompt_version=str(summary.get("prompt_version") or ""),
-            provider=str(summary.get("provider") or ""),
-            model_name=str(summary.get("model_name") or ""),
-            usage=summary.get("usage"),
-        )
+            if conversation is None or not scope_matches(conversation, scope):
+                raise ConversationAccessError(
+                    "Conversation is not available in this scope"
+                )
+            if conversation.version != expected_version:
+                raise ValueError("Conversation version is stale")
+            previous = (
+                ConversationSummary.objects.select_for_update()
+                .filter(conversation=conversation, status="complete")
+                .order_by("-covered_through_seq", "-created_at")
+                .first()
+            )
+            covered_through = int(summary["covered_through_seq"])
+            if previous is not None and previous.covered_through_seq >= covered_through:
+                return previous
+            expected_through = summary.get("expected_covered_through")
+            if (
+                expected_through is not None
+                and previous is not None
+                and previous.covered_through_seq != int(expected_through)
+            ):
+                raise ValueError("Summary coverage is stale")
+            return ConversationSummary.objects.create(
+                conversation=conversation,
+                covered_from_seq=int(summary.get("covered_from_seq") or 1),
+                covered_through_seq=int(summary["covered_through_seq"]),
+                content=str(summary.get("content") or ""),
+                previous_summary=previous,
+                source_version=conversation.version,
+                status=str(summary.get("status") or "complete"),
+                prompt_version=str(summary.get("prompt_version") or ""),
+                provider=str(summary.get("provider") or ""),
+                model_name=str(summary.get("model_name") or ""),
+                usage=summary.get("usage"),
+            )
 
     def hide_message(
         self, conversation_id: str, sequence: int, *, scope: ConversationScope
     ) -> None:
-        conversation = self.get_conversation(conversation_id, scope)
-        Message.objects.filter(conversation=conversation, sequence=sequence).update(
-            status="hidden"
-        )
-        ConversationSummary.objects.filter(
-            conversation=conversation,
-            covered_from_seq__lte=sequence,
-            covered_through_seq__gte=sequence,
-            status="complete",
-        ).update(status="invalid")
-        conversation.version += 1
-        conversation.save(update_fields=["version", "updated_at"])
+        with transaction.atomic():
+            conversation = (
+                Conversation.objects.select_for_update()
+                .filter(pk=conversation_id)
+                .first()
+            )
+            if conversation is None or not scope_matches(conversation, scope):
+                raise ConversationAccessError(
+                    "Conversation is not available in this scope"
+                )
+            Message.objects.filter(conversation=conversation, sequence=sequence).update(
+                status="hidden"
+            )
+            ConversationSummary.objects.filter(
+                conversation=conversation,
+                covered_from_seq__lte=sequence,
+                covered_through_seq__gte=sequence,
+                status="complete",
+            ).update(status="invalid")
+            conversation.version += 1
+            conversation.save(update_fields=["version", "updated_at"])
 
 
 def _message_payload(item: Message) -> dict[str, Any]:

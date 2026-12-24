@@ -1,0 +1,4 @@
+{
+  "system": "You select at most one skill from the authorized catalog. Use only slug, version, name, description, and required inputs. Do not invent a skill. If none fit, return null slug and version.",
+  "user": "Instruction: {{instruction}}\nContext: {{context}}\nConversation (if any): {{conversation}}\n\nAuthorized skills: {{skill_catalog}}\n\nRespond with JSON: { \"skill_slug\": \"...\" or null, \"skill_version\": 1 or null, \"confidence\": 0.0-1.0 }"
+}

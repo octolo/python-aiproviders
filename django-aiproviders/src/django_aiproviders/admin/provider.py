@@ -3,6 +3,7 @@
 import json
 import logging
 
+from django.conf import settings
 from django.contrib import admin
 from django.urls import reverse
 from django_boosted import admin_boost_view
@@ -64,6 +65,9 @@ class ProviderAdmin(BaseProviderAdmin):
     def has_add_permission(self, request):
         return False
 
+    def has_view_permission(self, request, obj=None):
+        return _staff_permission(request)
+
     def has_change_permission(self, request, obj=None):
         return False
 
@@ -99,7 +103,10 @@ class ProviderAdmin(BaseProviderAdmin):
                 if model_id == str(default_model):
                     item["default"] = "*"
                     break
-        return {"queryset": VirtualQuerySet(data=data), "list_display": _MODELS_LIST_DISPLAY}
+        return {
+            "queryset": VirtualQuerySet(data=data),
+            "list_display": _MODELS_LIST_DISPLAY,
+        }
 
     @admin_boost_view(
         "adminform",
@@ -166,6 +173,15 @@ def _run_admin_prompt(
 ):
     if provider is None:
         return {"error": "Provider is not available"}, None, model_name
+    allowed = getattr(settings, "AIPROVIDERS_ALLOWED_PROVIDERS", None)
+    if allowed is not None:
+        names = {
+            part.strip()
+            for part in (allowed.split(",") if isinstance(allowed, str) else allowed)
+            if str(part).strip()
+        }
+        if provider_name not in names:
+            return {"error": "Provider is not allowed"}, None, model_name
     try:
         prompt_kwargs = {
             "conversation": conversation or None,
@@ -175,14 +191,29 @@ def _run_admin_prompt(
             prompt_kwargs["model"] = str(model_name)
         response = provider.prompt(instruction, **prompt_kwargs)
         usage = response.get("usage") if isinstance(response, dict) else None
-        traced_model = str(
-            model_name or getattr(provider, "default_model", "") or provider_name
+        return (
+            response,
+            usage,
+            _admin_traced_model(provider, provider_name, model_name, response),
         )
-        return response, usage, traced_model
     except Exception as exc:
         logger.exception("Admin prompt failed for %s", provider_name)
         error = str(exc)
         return {"error": error}, None, model_name
+
+
+def _admin_traced_model(provider, provider_name: str, model_name: str, response) -> str:
+    if model_name:
+        return str(model_name)
+    traces = list(response.get("traces") or []) if isinstance(response, dict) else []
+    for item in reversed(traces):
+        if isinstance(item, dict) and item.get("model"):
+            return str(item.get("model") or "")
+    return str(
+        getattr(provider, "active_model", "")
+        or getattr(provider, "default_model", "")
+        or provider_name
+    )
 
 
 def _admin_trace_response(response) -> dict:

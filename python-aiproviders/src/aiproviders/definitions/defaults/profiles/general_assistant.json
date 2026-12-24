@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "slug": "general_assistant",
+  "version": 1,
+  "name": "Assistant général",
+  "description": "Assistant conversationnel sans outil métier.",
+  "role": {"slug": "assistant", "version": 1},
+  "skills": [
+    {"slug": "general_chat", "version": 1}
+  ],
+  "selection": {
+    "mode": "auto",
+    "min_confidence": 0.5,
+    "allow_no_skill": true
+  },
+  "tools": [],
+  "routing": {
+    "max_steps": 4,
+    "max_attempts": 2
+  },
+  "memory": {
+    "summarization": true,
+    "summary_threshold": 0.7,
+    "min_recent_messages": 8
+  }
+}

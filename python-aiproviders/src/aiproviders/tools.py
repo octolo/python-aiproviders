@@ -75,9 +75,10 @@ class ToolRegistry:
         arguments: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         spec = self.get(name)
-        if arguments is not None and spec.parameters:
-            validate_json_schema(arguments, spec.parameters)
-        result = _call_handler(spec, instruction, arguments)
+        payload = dict(arguments or {})
+        if spec.parameters:
+            validate_json_schema(payload, spec.parameters)
+        result = _call_handler(spec, instruction, payload or None)
         return result if isinstance(result, dict) else {"result": result}
 
 
@@ -91,9 +92,12 @@ def _call_handler(
 
     if spec.timeout_seconds is None:
         return invoke()
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(invoke)
-        try:
-            return future.result(timeout=float(spec.timeout_seconds))
-        except FutureTimeout as exc:
-            raise ProviderTimeoutError(f"Tool timed out: {spec.name}") from exc
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(invoke)
+    try:
+        return future.result(timeout=float(spec.timeout_seconds))
+    except FutureTimeout as exc:
+        future.cancel()
+        raise ProviderTimeoutError(f"Tool timed out: {spec.name}") from exc
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)

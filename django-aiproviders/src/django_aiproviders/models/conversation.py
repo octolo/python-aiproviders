@@ -25,6 +25,19 @@ class Conversation(models.Model):
     status = models.CharField(max_length=20, default="idle")
     version = models.PositiveIntegerField(default=1)
     policy = models.JSONField(default=dict, blank=True)
+    assistant_profile = models.ForeignKey(
+        "django_aiproviders.AssistantProfile",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="conversations",
+    )
+    profile_slug = models.CharField(max_length=63, blank=True, default="")
+    profile_version = models.PositiveIntegerField(null=True, blank=True)
+    profile_digest = models.CharField(max_length=64, blank=True, default="")
+    role_slug = models.CharField(max_length=63, blank=True, default="")
+    role_version = models.PositiveIntegerField(null=True, blank=True)
+    role_digest = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

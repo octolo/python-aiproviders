@@ -36,6 +36,7 @@ python-aiproviders/
 │       │   ├── prompt.py      # Prompt command
 │       │   ├── models.py      # List models
 │       │   └── llama.py       # Install local GGUF models
+│       ├── definitions/       # Role, skill, and profile contracts
 │       ├── helpers.py         # get_ai_providers, prompt, etc.
 │       ├── cli.py             # CLI interface
 │       └── __main__.py        # Entry point for package execution

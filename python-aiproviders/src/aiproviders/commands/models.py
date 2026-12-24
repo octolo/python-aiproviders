@@ -18,7 +18,9 @@ def _models_command(args: list[str]) -> bool:
     parsed = parse_args_from_config(args, _ARG_CONFIG, prog="models")
     kwargs = {}
     attr = parsed.get("attr")
-    kwargs["attribute_search"] = attr.get("kwargs", {}) if isinstance(attr, dict) else {}
+    kwargs["attribute_search"] = (
+        attr.get("kwargs", {}) if isinstance(attr, dict) else {}
+    )
     output_format = parsed.get("format", "terminal")
     raw = parsed.pop("raw", False)
     first = parsed.pop("first", False)

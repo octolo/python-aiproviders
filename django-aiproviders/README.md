@@ -36,6 +36,7 @@ The widget is injected on admin pages through `templates/admin/base_site.html`. 
 - `/aiproviders/conversations/<id>/messages/` — load paginated history or send a new turn
 - `/aiproviders/conversations/<id>/export/` — export the owner conversation
 - `/aiproviders/runs/<run_id>/` — run status and usage
+- `/aiproviders/profiles/` — public catalog of published profiles
 
 The widget stores only an opaque `conversation_id` in `sessionStorage` and reloads messages from the server. See [python-aiproviders/docs/CONVERSATIONS.md](../python-aiproviders/docs/CONVERSATIONS.md).
 
@@ -44,6 +45,32 @@ python manage.py summarize_conversations
 ```
 
 This compact command writes a versioned summary and keeps every original message.
+
+Roles, skills, and assistant profiles use the same JSON contracts as the Python
+package. After the additive schema migration is applied:
+
+```bash
+python manage.py import_ai_definitions --builtin --dry-run
+python manage.py import_ai_definitions --file ./assistant_bundle.json
+python manage.py export_ai_definitions --output ./assistant_bundle.json
+```
+
+`DjangoRegistry` reads published revisions for `Agent`. Admin access requires
+`view_definition`, `change_definition`, or `publish_definition`.
+
+Create a conversation with a pinned profile, then send a turn:
+
+```http
+POST /aiproviders/conversations/
+{"assistant_profile": "legal_assistant"}
+
+POST /aiproviders/conversations/<id>/messages/
+{"content": "Analyse les clauses", "request_id": "t1", "skill": "auto", "skill_input": {"document": "..."}}
+```
+
+`GET /aiproviders/profiles/` lists the public catalog. Conversations without a
+profile keep the legacy turn loop. Conversation writes require CSRF. A forbidden
+backend or skill returns HTTP 403 without calling the transport.
 
 ## Configuration
 
@@ -57,7 +84,7 @@ python manage.py check
 python -m pytest
 ```
 
-`manage.py migrate` creates a local `admin` / `admin` superuser only when `DJANGO_AIPROVIDERS_CREATE_SUPERUSER=1`.
+`manage.py migrate` creates a local `admin` / `admin` superuser when none exists.
 
 ## License
 

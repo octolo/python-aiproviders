@@ -30,4 +30,5 @@ urlpatterns = [
         name="aiproviders_conversation_export",
     ),
     path("runs/<str:run_id>/", conversations.run_detail, name="aiproviders_run"),
+    path("profiles/", conversations.profile_list, name="aiproviders_profiles"),
 ]

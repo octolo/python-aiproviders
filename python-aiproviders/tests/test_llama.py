@@ -315,9 +315,7 @@ def test_complete_chat_uses_the_configured_engine(tmp_path):
         def create_chat_completion(self, **kwargs):
             calls.update(kwargs)
             return {
-                "choices": [
-                    {"message": {"content": json.dumps({"intent": "chat"})}}
-                ],
+                "choices": [{"message": {"content": json.dumps({"intent": "chat"})}}],
                 "usage": {
                     "prompt_tokens": 2,
                     "completion_tokens": 1,

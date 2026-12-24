@@ -23,6 +23,8 @@ flowchart TB
 
 `AIProviderBase.prompt()` still runs the historical loop and returns `result`, `steps`, `memory`, `usage`, and ordered `traces`. A run that hits `max_steps` returns status `max_steps` with the partial traces instead of raising.
 
+When `assistant_profile`, `role`, or `skill` is set, the agent resolves definitions, optionally selects one skill, and then either runs the filtered planner loop or a declared workflow. See [DEFINITIONS.md](DEFINITIONS.md).
+
 `aiproviders.helpers.prompt(..., first=True)` keeps one agent loop and retries each LLM call on the next allowed provider after a recoverable error.
 
 Multi-provider routing is opt-in: construct `Agent` with a `Router` and a `RoutingPolicy` that lists `allowed_providers`.

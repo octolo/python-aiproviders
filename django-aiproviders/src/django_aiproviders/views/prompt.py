@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from aiproviders.helpers import prompt as prompt_ai
+from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
@@ -61,6 +62,19 @@ def _find_usage(value: Any) -> dict[str, Any] | None:
         if nested:
             return nested
     return None
+
+
+def _traced_model_name(provider: Any, traces: list[Any]) -> str:
+    for item in reversed(traces):
+        if isinstance(item, dict) and item.get("model"):
+            return str(item.get("model") or "")
+    if provider is None:
+        return ""
+    return str(
+        getattr(provider, "active_model", "")
+        or getattr(provider, "default_model", "")
+        or ""
+    )
 
 
 def _extract_content_and_usage(response: Any) -> tuple[str, dict[str, Any] | None]:
@@ -211,6 +225,9 @@ def _run_prompt(
     context: dict,
 ) -> list[dict[str, Any]]:
     kwargs: dict[str, Any] = {"first": first}
+    allowed = getattr(settings, "AIPROVIDERS_ALLOWED_PROVIDERS", None)
+    if allowed is not None:
+        kwargs["allowed_providers"] = allowed
     if backend:
         kwargs["attribute_search"] = {"name": backend}
     if conversation:
@@ -231,13 +248,8 @@ def _run_prompt(
                 payload = None
         content, usage = _extract_content_and_usage(payload) if payload else ("", None)
         provider = pv.get("provider")
-        model_name = ""
-        if provider is not None:
-            model_name = str(
-                getattr(provider, "default_model", "")
-                or getattr(provider, "active_model", "")
-                or ""
-            )
+        traces = list(payload.get("traces") or []) if isinstance(payload, dict) else []
+        model_name = _traced_model_name(provider, traces)
         record_handle(
             instruction=query,
             conversation=conversation,

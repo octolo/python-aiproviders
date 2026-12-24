@@ -133,7 +133,7 @@ def pack_context(
     for item in uncovered_before_recent + recent:
         packed.append({"role": str(item["role"]), "content": str(item["content"])})
 
-    estimated = estimate_tokens(instruction) + estimate_tokens(summary_text)
+    estimated = estimate_tokens(instruction)
     for item in packed:
         estimated += estimate_tokens(item["content"])
     recent_from = int(recent[0]["sequence"]) if recent else (covered + 1)
@@ -169,9 +169,7 @@ def _coverage_window(
                 if covered < int(item["sequence"]) < recent_start
             ]
         else:
-            uncovered = [
-                item for item in visible if int(item["sequence"]) > covered
-            ]
+            uncovered = [item for item in visible if int(item["sequence"]) > covered]
         return recent, uncovered
     recent_start = int(recent[0]["sequence"]) if recent else 1
     uncovered = [item for item in visible if int(item["sequence"]) < recent_start]

@@ -11,6 +11,12 @@ from urllib.parse import urlparse
 HTTP_TIMEOUT_SECONDS = 30.0
 
 
+def http_timeout(default: float = HTTP_TIMEOUT_SECONDS) -> float:
+    from aiproviders.runtime import remaining_timeout
+
+    return remaining_timeout(default)
+
+
 def validate_http_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:

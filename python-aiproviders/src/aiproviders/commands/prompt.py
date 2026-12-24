@@ -64,6 +64,11 @@ _ARG_CONFIG = {
     "conversation": {"type": str, "default": "[]"},
     "intent": {"type": str, "default": ""},
     "output": {"type": str, "default": ""},
+    "role": {"type": str, "default": ""},
+    "skill": {"type": str, "default": ""},
+    "assistant-profile": {"type": str, "default": ""},
+    "definitions-dir": {"type": str, "default": ""},
+    "skill-input": {"type": str, "default": ""},
     **{name: {"type": "store_true"} for name in (*_ACTIONS, *_FORMATS)},
 }
 
@@ -107,6 +112,41 @@ def _chosen_name(
     return explicit or (flags[0] if flags else "")
 
 
+def _load_skill_input(path: str | None) -> dict[str, Any] | None:
+    if not path:
+        return None
+    with open(path, encoding="utf-8") as handle:
+        payload = json.load(handle)
+    if not isinstance(payload, dict):
+        raise ValueError("skill_input must be a JSON object")
+    return payload
+
+
+def _business_kwargs(
+    parsed: dict[str, Any], skill_input: dict[str, Any] | None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    role = str(parsed.get("role") or "").strip()
+    skill = str(parsed.get("skill") or "").strip()
+    profile = str(
+        parsed.get("assistant_profile") or parsed.get("assistant-profile") or ""
+    ).strip()
+    definitions_dir = str(
+        parsed.get("definitions_dir") or parsed.get("definitions-dir") or ""
+    ).strip()
+    if role:
+        payload["role"] = role
+    if skill:
+        payload["skill"] = skill
+    if profile:
+        payload["assistant_profile"] = profile
+    if definitions_dir:
+        payload["definitions_dir"] = definitions_dir
+    if skill_input is not None:
+        payload["skill_input"] = skill_input
+    return payload
+
+
 def _direct_call(parsed: dict[str, Any]) -> dict[str, str]:
     """Return intent and output format when the planner must be skipped."""
     intent = _chosen_name(parsed, str(parsed.get("intent") or ""), _ACTIONS)
@@ -135,7 +175,10 @@ def _prompt_command(args: list[str]) -> bool:
         direct = _direct_call(parsed)
         context = json.loads(parsed.get("context") or "{}")
         conversation = json.loads(parsed.get("conversation") or "[]")
-    except (json.JSONDecodeError, ValueError) as exc:
+        skill_input = _load_skill_input(
+            parsed.get("skill_input") or parsed.get("skill-input")
+        )
+    except (json.JSONDecodeError, ValueError, OSError) as exc:
         print(exc)
         return False
     kwargs = {}
@@ -147,12 +190,14 @@ def _prompt_command(args: list[str]) -> bool:
     raw = parsed.get("raw", False)
     instruction = parsed.get("instruction") or parsed.get("query")
     first = parsed.get("first", False)
+    business = _business_kwargs(parsed, skill_input)
     pvs_results = prompt(
         instruction,
         first=first,
         conversation=conversation,
         context=context,
         **direct,
+        **business,
         **kwargs,
     )
     for pv in pvs_results:

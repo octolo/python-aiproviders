@@ -26,6 +26,7 @@ class HandleStepInline(admin.TabularInline):
         "error",
         "input_excerpt",
         "output_excerpt",
+        "skill_step_id",
     ]
 
 
@@ -41,6 +42,7 @@ class HandleAdmin(admin.ModelAdmin):
         "model_name",
         "instruction_short",
         "status",
+        "skill_ref",
         "input_tokens",
         "output_tokens",
         "total_tokens_display",
@@ -48,7 +50,15 @@ class HandleAdmin(admin.ModelAdmin):
     ]
     list_filter = ["provider", "model_name", "created_at"]
     search_fields = ["instruction", "provider", "model_name"]
-    readonly_fields = ["created_at"]
+    readonly_fields = [
+        "created_at",
+        "definition_refs",
+        "assistant_profile",
+        "role",
+        "skill",
+        "selection_mode",
+        "selection_confidence",
+    ]
     fieldsets = [
         (
             None,
@@ -72,6 +82,12 @@ class HandleAdmin(admin.ModelAdmin):
                     "status",
                     "error",
                     "context",
+                    "definition_refs",
+                    "assistant_profile",
+                    "role",
+                    "skill",
+                    "selection_mode",
+                    "selection_confidence",
                 ]
             },
         ),
@@ -85,6 +101,14 @@ class HandleAdmin(admin.ModelAdmin):
 
     def has_view_permission(self, request, obj=None):
         return user_has_trace_access(request.user)
+
+    @admin.display(description=_("Skill"))
+    def skill_ref(self, obj):
+        refs = obj.definition_refs if isinstance(obj.definition_refs, dict) else {}
+        skill = refs.get("skill") if isinstance(refs.get("skill"), dict) else {}
+        if not skill:
+            return ""
+        return f"{skill.get('slug')}@{skill.get('version')}"
 
     @admin.display(description=_("Instruction"))
     def instruction_short(self, obj):

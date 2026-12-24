@@ -3,7 +3,7 @@ from urllib.parse import quote
 
 from . import AIProviderBase
 from .chat import StructuredChatMixin
-from .http import HTTP_TIMEOUT_SECONDS, request_json
+from .http import HTTP_TIMEOUT_SECONDS, http_timeout, request_json
 
 GOOGLE_API_URL = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -36,7 +36,7 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
         payload = request_json(
             f"{GOOGLE_API_URL}/models",
             headers=self._headers(),
-            timeout=HTTP_TIMEOUT_SECONDS,
+            timeout=http_timeout(HTTP_TIMEOUT_SECONDS),
         )
         models = []
         for item in payload.get("models", []):
@@ -101,7 +101,7 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
             method="POST",
             headers=self._headers(),
             payload=body,
-            timeout=HTTP_TIMEOUT_SECONDS,
+            timeout=http_timeout(HTTP_TIMEOUT_SECONDS),
         )
         content = ""
         candidates = payload.get("candidates") or []

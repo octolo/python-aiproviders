@@ -75,6 +75,10 @@ class ProviderTimeoutError(TimeoutError):
 class StructuredOutputError(ValueError):
     """The model output cannot be accepted as a structured response."""
 
+    def __init__(self, message: str, *, usage: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage
+
 
 class StructuredParseError(StructuredOutputError):
     """The model output is not valid JSON."""

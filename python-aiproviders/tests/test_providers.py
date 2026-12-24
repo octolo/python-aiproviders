@@ -72,7 +72,9 @@ def test_deepseek_default_model_base_url_and_json_object(monkeypatch):
 
     assert provider.default_model == "deepseek-flash"
     assert provider._base_url() == "https://api.deepseek.com"
-    assert provider._wrap_schema({"type": "object"}, "Planner") == {"type": "json_object"}
+    assert provider._wrap_schema({"type": "object"}, "Planner") == {
+        "type": "json_object"
+    }
 
 
 def test_bedrock_complete_chat_reads_converse_text(monkeypatch):
@@ -185,7 +187,9 @@ def test_prompt_rejects_an_unknown_intent():
 def test_anthropic_complete_chat_reads_text_blocks(monkeypatch):
     provider = AnthropicProvider()
     monkeypatch.setattr(provider, "_api_key", lambda: "test-key")
-    monkeypatch.setattr(provider, "get_models", lambda **kwargs: [{"id": "claude-sonnet-4-5"}])
+    monkeypatch.setattr(
+        provider, "get_models", lambda **kwargs: [{"id": "claude-sonnet-4-5"}]
+    )
     provider._models_cache = [{"id": "claude-sonnet-4-5"}]
 
     def fake_request(url, **kwargs):

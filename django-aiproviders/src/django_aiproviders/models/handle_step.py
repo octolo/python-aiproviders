@@ -26,6 +26,7 @@ class HandleStep(models.Model):
     error = models.JSONField(default=dict, blank=True)
     input_excerpt = models.TextField(blank=True, default="")
     output_excerpt = models.TextField(blank=True, default="")
+    skill_step_id = models.CharField(max_length=63, blank=True, default="")
 
     class Meta:
         verbose_name = _("Handle step")

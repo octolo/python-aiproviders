@@ -22,6 +22,17 @@
     pointer-events: auto;
 }
 
+.aiproviders-widget-profile {
+    display: grid;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.aiproviders-widget-role {
+    font-size: 12px;
+    opacity: 0.85;
+}
+
 .aiproviders-widget-history,
 .aiproviders-widget-response {
     margin-bottom: 12px;

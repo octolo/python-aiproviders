@@ -67,8 +67,32 @@ class Handle(models.Model):
     )
     run_id = models.CharField(max_length=64, blank=True, default="")
     request_id = models.CharField(max_length=80, blank=True, default="")
-    status = models.CharField(max_length=20, default="completed")
+    status = models.CharField(max_length=32, default="completed")
     error = models.JSONField(default=dict, blank=True)
+    definition_refs = models.JSONField(default=dict, blank=True)
+    assistant_profile = models.ForeignKey(
+        "django_aiproviders.AssistantProfile",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="handles",
+    )
+    role = models.ForeignKey(
+        "django_aiproviders.Role",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="handles",
+    )
+    skill = models.ForeignKey(
+        "django_aiproviders.Skill",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="handles",
+    )
+    selection_mode = models.CharField(max_length=20, blank=True, default="")
+    selection_confidence = models.FloatField(null=True, blank=True)
     created_at = models.DateTimeField(
         auto_now_add=True,
         verbose_name=_("Created at"),

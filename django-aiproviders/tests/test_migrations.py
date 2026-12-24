@@ -2,7 +2,8 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-LATEST = ("django_aiproviders", "0003_handlestep")
+LATEST = ("django_aiproviders", "0004_conversation_profile_digest_and_more")
+HANDLESTEP = ("django_aiproviders", "0003_handlestep")
 CONVERSATIONS = (
     "django_aiproviders",
     "0002_handle_error_handle_request_id_handle_run_id_and_more",
@@ -53,6 +54,47 @@ def test_0002_preserves_existing_handle_and_can_roll_back():
         rolled = executor.loader.project_state([INITIAL]).apps
         rolled_handle = rolled.get_model("django_aiproviders", "Handle")
         assert rolled_handle.objects.filter(instruction="legacy prompt").exists()
+    finally:
+        executor.loader.build_graph()
+        executor.migrate([LATEST])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_0004_preserves_existing_conversations_and_handles():
+    executor = MigrationExecutor(connection)
+    try:
+        executor.migrate([HANDLESTEP])
+        old_apps = executor.loader.project_state([HANDLESTEP]).apps
+        conversation_model = old_apps.get_model("django_aiproviders", "Conversation")
+        handle_model = old_apps.get_model("django_aiproviders", "Handle")
+        conversation = conversation_model.objects.create(title="Legacy 0.5")
+        handle_model.objects.create(
+            instruction="legacy turn",
+            conversation="",
+            context={},
+            provider="openai",
+            model_name="gpt-4.1",
+            response={"content": "legacy"},
+            conversation_ref=conversation,
+            status="completed",
+        )
+
+        executor.loader.build_graph()
+        executor.migrate([LATEST])
+        new_apps = executor.loader.project_state([LATEST]).apps
+        migrated_conversation = new_apps.get_model(
+            "django_aiproviders", "Conversation"
+        ).objects.get(title="Legacy 0.5")
+        migrated_handle = new_apps.get_model(
+            "django_aiproviders", "Handle"
+        ).objects.get(instruction="legacy turn")
+        assert migrated_conversation.profile_slug == ""
+        assert migrated_conversation.assistant_profile_id is None
+        assert migrated_handle.definition_refs == {}
+        assert migrated_handle.skill_id is None
+        assert migrated_handle.status == "completed"
+        assert new_apps.get_model("django_aiproviders", "Role").objects.count() == 0
+        assert new_apps.get_model("django_aiproviders", "Skill").objects.count() == 0
     finally:
         executor.loader.build_graph()
         executor.migrate([LATEST])

@@ -17,6 +17,11 @@ class RunRequest:
     output_type: str | None = None
     context: dict[str, Any] | None = None
     request_id: str | None = None
+    assistant_profile: str | None = None
+    role: str | None = None
+    skill: str | None = None
+    skill_input: dict[str, Any] | None = None
+    scope: Any = None
 
 
 @dataclass
@@ -70,6 +75,7 @@ class StepResult:
     next: str | None = None
     status: str = "done"
     call_refs: list[str] = field(default_factory=list)
+    skill_step_id: str | None = None
 
 
 @dataclass
@@ -82,10 +88,14 @@ class RunResult:
     status: str = "completed"
     steps: list[dict[str, Any]] = field(default_factory=list)
     history: list[dict[str, Any]] = field(default_factory=list)
+    assistant_profile: dict[str, Any] | None = None
+    role: dict[str, Any] | None = None
+    skill: dict[str, Any] | None = None
+    skill_selection: dict[str, Any] | None = None
 
     def as_prompt_payload(self) -> dict[str, Any]:
         """Return the historical prompt() dictionary."""
-        return {
+        payload = {
             "result": self.result,
             "steps": self.steps,
             "memory": {"history": self.history, "state": self.state},
@@ -93,6 +103,15 @@ class RunResult:
             "traces": self.traces,
             "status": self.status,
         }
+        if self.assistant_profile is not None:
+            payload["assistant_profile"] = self.assistant_profile
+        if self.role is not None:
+            payload["role"] = self.role
+        if self.skill is not None:
+            payload["skill"] = self.skill
+        if self.skill_selection is not None:
+            payload["skill_selection"] = self.skill_selection
+        return payload
 
 
 @dataclass
@@ -109,6 +128,13 @@ class ExecutionContext:
     deadline: float | None = None
     policy: Any = None
     tool_calls: set[tuple[str, str]] = field(default_factory=set)
+    last_model: str | None = None
+    last_tier: str | None = None
+    reserved_input_tokens: int = 0
+    resolved: Any = None
+    selected_skill: Any = None
+    skill_step: Any = None
+    allowed_actions: tuple[str, ...] | None = None
 
     def record_usage(self, usage: dict[str, Any] | None, *, intent: str) -> None:
         if not usage:

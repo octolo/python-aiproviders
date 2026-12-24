@@ -34,6 +34,47 @@ function conversationUrl(conversationId, suffix) {
     return base.replace(/\/?$/, "/") + conversationId + "/" + (suffix || "");
 }
 
+function loadProfiles() {
+    const url = window.AIPROVIDERS_PROFILES_URL || "";
+    if (!url) return Promise.resolve([]);
+    return fetch(url, { credentials: "same-origin" })
+        .then(function (response) { return response.ok ? response.json() : { profiles: [] }; })
+        .then(function (data) { return data.profiles || []; });
+}
+
+function fillProfileControls(overlay, profiles, conversation) {
+    const profileSelect = overlay.querySelector("#aiproviders-profile");
+    const skillSelect = overlay.querySelector("#aiproviders-skill");
+    const roleEl = overlay.querySelector("#aiproviders-role");
+    if (!profileSelect || !skillSelect) return;
+    const pinned = conversation && conversation.assistant_profile;
+    profileSelect.innerHTML = '<option value="">Sans profil</option>' + (profiles || []).map(function (item) {
+        return '<option value="' + escapeHtml(item.slug) + "@" + escapeHtml(item.version) + '">' + escapeHtml(item.name) + "</option>";
+    }).join("");
+    if (pinned) {
+        profileSelect.value = pinned.slug + "@" + pinned.version;
+        profileSelect.disabled = true;
+    }
+    function refreshSkills() {
+        const selected = (profiles || []).find(function (item) {
+            return item.slug + "@" + item.version === profileSelect.value;
+        });
+        const allowNone = !selected || (selected.selection && selected.selection.allow_no_skill);
+        skillSelect.innerHTML = '<option value="auto">Automatique</option>' +
+            (allowNone ? '<option value="none">Aucun</option>' : "") +
+            ((selected && selected.skills) || []).map(function (skill) {
+                return '<option value="' + escapeHtml(skill.slug) + "@" + escapeHtml(skill.version) + '">' + escapeHtml(skill.name) + "</option>";
+            }).join("");
+        if (roleEl) {
+            const role = conversation && conversation.role ? conversation.role : (selected && selected.role);
+            roleEl.textContent = role ? ("Rôle: " + (role.name || role.slug) + " v" + role.version) : "";
+        }
+        skillSelect.disabled = !selected;
+    }
+    profileSelect.addEventListener("change", refreshSkills);
+    refreshSkills();
+}
+
 function loadConversationMessages(conversationId) {
     const collected = [];
     function page(afterSeq) {
@@ -133,6 +174,18 @@ function showWidget(iconEl, inputEl) {
             let sending = false;
             const compareMode = Boolean(window.AIPROVIDERS_COMPARE_MODE);
             const inputContext = inputEl ? getInputContext(inputEl) : {};
+            const catalogReady = loadProfiles().then(function (profiles) {
+                if (!conversationId) {
+                    fillProfileControls(overlay, profiles, null);
+                    return profiles;
+                }
+                return fetch(conversationUrl(conversationId), { credentials: "same-origin" })
+                    .then(function (response) { return response.ok ? response.json() : {}; })
+                    .then(function (conversation) {
+                        fillProfileControls(overlay, profiles, conversation);
+                        return profiles;
+                    });
+            });
             if (conversationId) {
                 loadConversationMessages(conversationId)
                     .then(function (messages) {
@@ -152,30 +205,58 @@ function showWidget(iconEl, inputEl) {
                     const responseEl = overlay.querySelector(".aiproviders-widget-response");
                     responseEl.textContent = "...";
                     const headers = csrfHeaders();
-                    const ensureConversation = conversationId
-                        ? Promise.resolve(conversationId)
-                        : fetch(conversationUrl(), {
+                    const profileSelect = overlay.querySelector("#aiproviders-profile");
+                    const skillSelect = overlay.querySelector("#aiproviders-skill");
+                    const documentEl = overlay.querySelector("#aiproviders-skill-document");
+                    const selectedProfile = profileSelect ? profileSelect.value : "";
+                    const selectedSkill = skillSelect && !skillSelect.disabled ? skillSelect.value : "";
+                    const skillDocument = documentEl ? documentEl.value.trim() : "";
+                    const requestId = String(Date.now()) + "-" + Math.random().toString(16).slice(2);
+                    const ensureConversation = catalogReady.then(function () {
+                        if (conversationId) {
+                            if (selectedProfile && profileSelect && !profileSelect.disabled) {
+                                return fetch(conversationUrl(conversationId), {
+                                    method: "PATCH",
+                                    body: JSON.stringify({ assistant_profile: selectedProfile }),
+                                    headers: headers,
+                                    credentials: "same-origin",
+                                }).then(r => r.json()).then(function (data) {
+                                    if (!data.id) throw new Error("conversation");
+                                    if (profileSelect) profileSelect.disabled = true;
+                                    return conversationId;
+                                });
+                            }
+                            return conversationId;
+                        }
+                        const body = { title: "" };
+                        if (selectedProfile) body.assistant_profile = selectedProfile;
+                        return fetch(conversationUrl(), {
                             method: "POST",
-                            body: JSON.stringify({ title: "" }),
+                            body: JSON.stringify(body),
                             headers: headers,
                             credentials: "same-origin",
                         }).then(r => r.json()).then(function (data) {
                             conversationId = data.id || "";
                             if (conversationId) sessionStorage.setItem(CONVERSATION_STORAGE_KEY, conversationId);
+                            if (profileSelect && selectedProfile) profileSelect.disabled = true;
                             return conversationId;
                         });
+                    });
                     ensureConversation
                         .then(function (id) {
                             if (!id) throw new Error("conversation");
+                            const payload = {
+                                content: q,
+                                request_id: requestId,
+                                first: !compareMode,
+                                compare: compareMode,
+                                context: inputContext,
+                            };
+                            if (selectedSkill) payload.skill = selectedSkill;
+                            if (skillDocument) payload.skill_input = { document: skillDocument };
                             return fetch(conversationUrl(id, "messages/"), {
                                 method: "POST",
-                                body: JSON.stringify({
-                                    content: q,
-                                    request_id: String(Date.now()) + "-" + Math.random().toString(16).slice(2),
-                                    first: !compareMode,
-                                    compare: compareMode,
-                                    context: inputContext,
-                                }),
+                                body: JSON.stringify(payload),
                                 headers: headers,
                                 credentials: "same-origin",
                             });
@@ -185,13 +266,21 @@ function showWidget(iconEl, inputEl) {
                             const r = data || {};
                             turnCount += 1;
                             let html = "<div class=\"aiproviders-widget-result\">";
-                            if (r.error) {
+                            if (r.status === "requires_input" || r.status === "requires_skill_selection") {
+                                html += "<div class=\"aiproviders-widget-error\">" + escapeHtml(r.content || r.status) + "</div>";
+                            } else if (r.error) {
                                 html += "<div class=\"aiproviders-widget-error\">" + escapeHtml(r.error) + "</div>";
                             } else if (r.content) {
                                 html += "<div class=\"aiproviders-widget-content\">" + escapeHtml(r.content).replace(/\n/g, "<br>") + "</div>";
                                 if (r.usage) {
                                     html += "<div class=\"aiproviders-widget-usage\">" + escapeHtml(r.usage.input_tokens || 0) + " in / " + escapeHtml(r.usage.output_tokens || 0) + " out</div>";
                                 }
+                            }
+                            if (r.role) {
+                                html += "<div class=\"aiproviders-widget-usage\">" + escapeHtml(r.role.slug) + "@" + escapeHtml(r.role.version) + "</div>";
+                            }
+                            if (r.skill) {
+                                html += "<div class=\"aiproviders-widget-usage\">" + escapeHtml(r.skill.slug) + "@" + escapeHtml(r.skill.version) + "</div>";
                             }
                             html += "</div>";
                             responseEl.innerHTML = html;
@@ -271,4 +360,10 @@ function listenAllInputHover() {
 
 document.addEventListener("DOMContentLoaded", function () {
     listenAllInputHover();
+    const inline = document.querySelector(".aiproviders-widget");
+    if (inline && inline.querySelector("#aiproviders-profile")) {
+        loadProfiles().then(function (profiles) {
+            fillProfileControls(inline, profiles, null);
+        });
+    }
 });

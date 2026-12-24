@@ -89,8 +89,7 @@ def main() -> None:
 
     if len(sys.argv) > 1 and sys.argv[1] == "migrate":
         execute_from_command_line(sys.argv)
-        if os.getenv("DJANGO_AIPROVIDERS_CREATE_SUPERUSER", "0") == "1":
-            create_superuser()
+        create_superuser()
         return
 
     execute_from_command_line(sys.argv)

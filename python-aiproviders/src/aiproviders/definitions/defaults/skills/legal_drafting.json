@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "slug": "legal_drafting",
+  "version": 1,
+  "name": "Projet de rédaction juridique",
+  "description": "Préparer un brouillon de courrier, de clause ou de document juridique à partir d'instructions fournies.",
+  "mode": "instructions",
+  "instructions": [
+    "Demander les informations essentielles si elles manquent.",
+    "Conserver les montants, dates, identités et engagements fournis.",
+    "Présenter le document comme un projet à faire valider."
+  ],
+  "allowed_actions": ["generate", "enhance", "chat"],
+  "required_tools": [],
+  "optional_tools": [],
+  "output_type": "text",
+  "metadata": {"domain": "legal"}
+}

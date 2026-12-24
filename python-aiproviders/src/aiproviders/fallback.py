@@ -23,8 +23,40 @@ _PROMPT_KEYS = (
     "model",
     "budget",
     "request_id",
+    "assistant_profile",
+    "role",
+    "skill",
+    "skill_input",
+    "scope",
+    "registry",
+    "definitions_dir",
+    "allowed_skills",
+    "allowed_tools",
 )
 _ALLOWED_ENV = "AIPROVIDERS_ALLOWED_PROVIDERS"
+
+
+def prompt_compare(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+    """Run the same instruction on every allowed provider."""
+    allowed = resolve_allowed_providers(kwargs.pop("allowed_providers", None))
+    providers = _ready_providers(allowed=allowed, **kwargs)
+    if not providers:
+        raise NoTokenError("No configured AI provider is available.")
+    results: list[dict[str, Any]] = []
+    prompt_kwargs = _prompt_kwargs(kwargs)
+    for provider in providers:
+        started = time.time()
+        item: dict[str, Any] = {
+            "name": getattr(provider, "name", ""),
+            "provider": provider,
+        }
+        try:
+            item["result"] = provider.prompt(instruction, **prompt_kwargs)
+        except Exception as exc:  # noqa: BLE001
+            item["error"] = str(exc)
+        item["response_time"] = round(time.time() - started, 3)
+        results.append(item)
+    return results
 
 
 def prompt_first(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
@@ -70,7 +102,7 @@ def prompt_first(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str, 
 def resolve_allowed_providers(explicit: Any = None) -> set[str] | None:
     """Intersect execution and environment allowlists. None means unrestricted."""
     env_raw = os.getenv(_ALLOWED_ENV)
-    env_allowed = _parse_provider_names(env_raw) if env_raw else None
+    env_allowed = None if env_raw is None else _parse_provider_names(env_raw)
     explicit_allowed = _parse_provider_names(explicit) if explicit is not None else None
     if env_allowed is None:
         return explicit_allowed

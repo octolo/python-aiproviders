@@ -2,7 +2,7 @@ from typing import Any, cast
 
 from providerkit.helpers import call_providers, get_providers
 
-from .fallback import prompt_first
+from .fallback import prompt_compare, prompt_first
 from .providers import AIProviderBase
 
 
@@ -44,13 +44,7 @@ def prompt(instruction: str, *args: Any, **kwargs: Any) -> Any:
     first = kwargs.pop("first", False)
     if first:
         return prompt_first(instruction, *args, **kwargs)
-    return call_providers(
-        *args,
-        command="prompt",
-        lib_name="aiproviders",
-        instruction=instruction,
-        **kwargs,
-    )
+    return prompt_compare(instruction, *args, **kwargs)
 
 
 def get_models(*args: Any, **kwargs: Any) -> Any:

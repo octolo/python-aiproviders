@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "slug": "developer_assistant",
+  "version": 1,
+  "name": "Assistant développeur",
+  "description": "Revue de code et synthèse des anomalies.",
+  "role": {"slug": "developer", "version": 1},
+  "skills": [
+    {"slug": "code_review", "version": 1}
+  ],
+  "selection": {
+    "mode": "auto",
+    "min_confidence": 0.6,
+    "allow_no_skill": true
+  },
+  "tools": [],
+  "routing": {
+    "routes": {
+      "analyze": {"tier": "balanced"},
+      "verify": {"tier": "balanced"},
+      "summarize": {"tier": "light"}
+    },
+    "max_steps": 6,
+    "max_attempts": 2
+  },
+  "memory": {
+    "summarization": true,
+    "summary_threshold": 0.7,
+    "min_recent_messages": 6
+  }
+}

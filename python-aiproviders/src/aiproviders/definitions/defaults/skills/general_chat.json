@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "slug": "general_chat",
+  "version": 1,
+  "name": "Conversation générale",
+  "description": "Répondre à une demande générale sans workflow spécialisé.",
+  "mode": "instructions",
+  "instructions": [
+    "Répondre à la demande dans la langue de l'utilisateur.",
+    "Demander une précision seulement si elle est nécessaire pour éviter une réponse trompeuse."
+  ],
+  "allowed_actions": ["chat", "summarize", "generate"],
+  "required_tools": [],
+  "optional_tools": [],
+  "output_type": "text",
+  "metadata": {"domain": "general"}
+}
