@@ -134,6 +134,7 @@ class ExecutionContext:
     resolved: Any = None
     selected_skill: Any = None
     skill_step: Any = None
+    skill_output_schema: dict[str, Any] | None = None
     allowed_actions: tuple[str, ...] | None = None
 
     def record_usage(self, usage: dict[str, Any] | None, *, intent: str) -> None:

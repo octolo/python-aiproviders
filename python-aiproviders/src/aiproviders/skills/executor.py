@@ -59,6 +59,12 @@ class SkillWorkflowExecutor:
         for index, step in enumerate(skill.steps, start=1):
             agent._ensure_run_can_continue(context)
             context.skill_step = step
+            last_step = index == len(skill.steps)
+            context.skill_output_schema = (
+                thaw_value(skill.output_schema)
+                if last_step and skill.output_schema is not None
+                else None
+            )
             step_context = _step_context(
                 context, skill_input=skill_input, results=results
             )
@@ -106,6 +112,7 @@ class SkillWorkflowExecutor:
                 }
             )
         context.skill_step = None
+        context.skill_output_schema = None
         if skill.output_schema is not None and isinstance(last_result, dict):
             validate_json_schema(
                 _business_payload(last_result), thaw_value(skill.output_schema)

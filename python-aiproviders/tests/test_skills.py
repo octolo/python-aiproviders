@@ -332,6 +332,49 @@ def test_workflow_runs_declared_steps_and_ignores_next(monkeypatch):
     ]
 
 
+def test_workflow_last_step_uses_skill_output_schema(monkeypatch):
+    provider = _provider()
+    schemas: list[dict | None] = []
+    prompts: list[str] = []
+
+    def fake_complete(messages, **kwargs):
+        schemas.append(kwargs.get("json_schema"))
+        prompts.append(messages[0]["content"] if messages else "")
+        intent_schema = kwargs.get("json_schema") or {}
+        required = intent_schema.get("required") or []
+        if "summary" in str(intent_schema):
+            payload = _contract_result()
+        elif required == ["result"]:
+            payload = {"result": {"ok": True}}
+        else:
+            payload = {"result": {"ok": True}}
+        return json.dumps(payload), {
+            "input_tokens": 1,
+            "output_tokens": 1,
+            "total_tokens": 2,
+            "total_cost": 0.0,
+        }
+
+    monkeypatch.setattr(provider, "_complete_chat", fake_complete)
+    result = Agent(provider, registry=FilesystemRegistry()).run(
+        RunRequest(
+            instruction="Analyse le contrat",
+            assistant_profile="legal_assistant",
+            skill="contract_analysis",
+            skill_input={"document": "Contrat fictif"},
+        )
+    )
+    assert result.status == "completed"
+    assert schemas[-1]["required"] == ["result"]
+    assert schemas[-1]["properties"]["result"]["required"] == [
+        "summary",
+        "risks",
+        "missing_information",
+    ]
+    assert "Required JSON output schema:" in prompts[-1]
+    assert schemas[0] != schemas[-1]
+
+
 def test_invalid_workflow_step_does_not_advance(monkeypatch):
     provider = _provider()
     calls: list[str] = []

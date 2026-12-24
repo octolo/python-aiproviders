@@ -70,7 +70,8 @@ aiproviders llama_install --name Qwen3-0.6B
 
 ## Configuration
 
-Set API keys via environment variables with provider-specific prefixes:
+Copy [`.env.example`](../.env.example) and fill the providers you use. Set API
+keys via environment variables with provider-specific prefixes:
 
 | Provider   | Variable                | Example              |
 |------------|-------------------------|----------------------|

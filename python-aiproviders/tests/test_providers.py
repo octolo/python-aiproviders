@@ -215,10 +215,12 @@ def test_anthropic_complete_chat_reads_text_blocks(monkeypatch):
 def test_google_complete_chat_reads_candidates(monkeypatch):
     provider = GoogleProvider()
     monkeypatch.setattr(provider, "_api_key", lambda: "test-key")
-    provider._models_cache = [{"id": "gemini-2.5-flash"}]
+    provider._models_cache = [{"id": "gemini-3.1-flash-lite"}]
 
     def fake_request(url, **kwargs):
-        assert "gemini-2.5-flash:generateContent" in url
+        assert "gemini-3.1-flash-lite:generateContent" in url
+        schema = kwargs["payload"]["generationConfig"]["responseSchema"]
+        assert "additionalProperties" not in schema
         return {
             "candidates": [
                 {"content": {"parts": [{"text": json.dumps({"format": "json"})}]}}
@@ -233,7 +235,7 @@ def test_google_complete_chat_reads_candidates(monkeypatch):
     monkeypatch.setattr("aiproviders.providers.google.request_json", fake_request)
     content, usage = provider._complete_chat(
         [{"role": "user", "content": "hi"}],
-        json_schema={"type": "object"},
+        json_schema={"type": "object", "additionalProperties": False},
     )
     assert json.loads(content)["format"] == "json"
     assert usage["total_tokens"] == 5

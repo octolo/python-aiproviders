@@ -44,6 +44,10 @@ python -m pip install -e ./python-aiproviders -e ./django-aiproviders pytest pyt
 python -m pytest python-aiproviders/tests django-aiproviders/tests
 ```
 
+Provider keys are listed in [`.env.example`](.env.example). Copy that file to
+`django-aiproviders/.env` for the local Django server, or export the variables
+for the Python CLI.
+
 ## Licence
 
 MIT

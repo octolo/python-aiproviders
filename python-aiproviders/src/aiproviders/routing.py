@@ -59,23 +59,23 @@ class Router:
             call["tier"] = route.tier
         if route.model and not call.get("model"):
             call["model"] = route.model
-        candidates = self._candidates(route, call)
+        attempts_plan = _attempt_plan(self._candidates(route, call))
         errors: list[str] = []
         last_error: BaseException | None = None
-        limit = self.policy.max_attempts or len(candidates)
-        for index, provider in enumerate(candidates[:limit]):
-            name = str(getattr(provider, "name", "") or "")
+        limit = self.policy.max_attempts or len(attempts_plan)
+        for index, (provider, config_index) in enumerate(attempts_plan[:limit]):
             self._ensure_deadline()
             try:
-                result = provider.run_llm_provider(call)
+                result = _run_with_config(provider, config_index, call)
             except Exception as exc:
+                name = str(getattr(provider, "name", "") or "")
                 self.attempts.append({"provider": name, "error": str(exc)})
                 if not self.policy.retry or not is_recoverable_fallback_error(exc):
                     raise
                 last_error = exc
                 errors.append(f"{name}: {exc}")
                 if _is_transient_network_error(exc) and index + 1 < min(
-                    limit, len(candidates)
+                    limit, len(attempts_plan)
                 ):
                     _sleep_with_jitter(index)
                 continue
@@ -124,6 +124,35 @@ class Router:
             return
         if time.monotonic() > context.deadline:
             raise TimeoutError("Run deadline exceeded")
+
+
+def _config_indexes(provider: Any) -> list[int]:
+    getter = getattr(provider, "get_config_indexes", None)
+    if callable(getter):
+        return list(getter())
+    return [1]
+
+
+def _attempt_plan(candidates: list[Any]) -> list[tuple[Any, int]]:
+    plan: list[tuple[Any, int]] = []
+    for provider in candidates:
+        for config_index in _config_indexes(provider):
+            plan.append((provider, config_index))
+    return plan
+
+
+def _run_with_config(
+    provider: Any, config_index: int, call: dict[str, Any]
+) -> dict[str, Any]:
+    previous = getattr(provider, "config_index", 1)
+    setter = getattr(provider, "use_config_index", None)
+    try:
+        if callable(setter):
+            setter(config_index)
+        return provider.run_llm_provider(call)
+    finally:
+        if callable(setter):
+            setter(previous)
 
 
 def _provider_capabilities(provider: Any) -> frozenset[str]:

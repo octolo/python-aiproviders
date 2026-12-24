@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from aiproviders.runtime import current_execution_context
@@ -64,4 +65,11 @@ def _skill_block(skill: Any, step: Any) -> str:
     if step is not None:
         lines.append(f"Current workflow step: {step.id}")
         lines.extend(f"- {item}" for item in step.instructions)
+    schema = None
+    context = current_execution_context()
+    if context is not None:
+        schema = getattr(context, "skill_output_schema", None)
+    if isinstance(schema, dict) and schema:
+        lines.append("Required JSON output schema:")
+        lines.append(json.dumps(schema, ensure_ascii=False, sort_keys=True))
     return "\n".join(lines)

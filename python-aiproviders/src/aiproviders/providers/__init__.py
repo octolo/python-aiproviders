@@ -229,10 +229,14 @@ class AIProviderBase(ProviderBase):
         return keys
 
     def _filter_config(self, config: dict[str, Any]) -> dict[str, Any]:
-        allowed = set(self._declared_config_keys())
+        allowed = self._declared_config_keys()
         if not allowed:
             return dict(config)
-        return {key: config[key] for key in allowed if key in config}
+        checker = getattr(self, "_config_key_allowed", None)
+        if callable(checker):
+            return {key: config[key] for key in config if checker(key, allowed)}
+        allowed_keys = set(allowed)
+        return {key: config[key] for key in allowed_keys if key in config}
 
     def get_config_keys(self) -> list[str]:
         return self._declared_config_keys()

@@ -6,6 +6,27 @@ from .chat import StructuredChatMixin
 from .http import HTTP_TIMEOUT_SECONDS, http_timeout, request_json
 
 GOOGLE_API_URL = "https://generativelanguage.googleapis.com/v1beta"
+_UNSUPPORTED_SCHEMA_KEYS = {
+    "additionalProperties",
+    "$schema",
+    "$id",
+    "$comment",
+    "examples",
+    "default",
+}
+
+
+def _google_schema(schema: Any) -> Any:
+    """Keep the JSON Schema subset accepted by Gemini responseSchema."""
+    if isinstance(schema, list):
+        return [_google_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {
+        key: _google_schema(value)
+        for key, value in schema.items()
+        if key not in _UNSUPPORTED_SCHEMA_KEYS
+    }
 
 
 class GoogleProvider(StructuredChatMixin, AIProviderBase):
@@ -15,13 +36,19 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
     required_packages: list[str] = []
     config_keys = ["API_KEY", "MODEL_LIGHT", "MODEL_BALANCED", "MODEL_HEAVY"]
     config_prefix = "GOOGLE"
-    model_ids = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    model_ids = [
+        "gemini-3.1-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+    ]
     model_tiers = {
-        "light": "gemini-2.5-flash",
-        "balanced": "gemini-2.5-flash",
-        "heavy": "gemini-2.5-flash",
+        "light": "gemini-3.1-flash-lite",
+        "balanced": "gemini-3.1-flash-lite",
+        "heavy": "gemini-3.1-flash-lite",
     }
-    _default_model_fallback = "gemini-2.5-flash"
+    _default_model_fallback = "gemini-3.1-flash-lite"
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -89,6 +116,7 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
             generation["maxOutputTokens"] = max_output_tokens
         if json_schema:
             generation["responseMimeType"] = "application/json"
+            generation["responseSchema"] = _google_schema(json_schema)
         body: dict[str, Any] = {
             "contents": contents or [{"role": "user", "parts": [{"text": ""}]}],
             "generationConfig": generation,

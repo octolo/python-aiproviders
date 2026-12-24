@@ -74,7 +74,7 @@ backend or skill returns HTTP 403 without calling the transport.
 
 ## Configuration
 
-Provider API keys stay in the environment (`OPENAI_API_KEY`, `SCALEWAY_API_SECRET_KEY`, …). See the core library README.
+Provider API keys stay in the environment (`OPENAI_API_KEY`, `SCALEWAY_API_SECRET_KEY`, …). Copy [`../.env.example`](../.env.example) to `django-aiproviders/.env` for the local server. `manage.py` loads that file, or `ENVFILE_PATH` when set. See the core library README.
 
 ## Development
 

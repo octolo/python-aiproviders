@@ -90,6 +90,12 @@ def _normalize_labels(labels: Any) -> list[str]:
     return normalized
 
 
+def _skill_output_schema() -> dict[str, Any] | None:
+    context = current_execution_context()
+    schema = getattr(context, "skill_output_schema", None) if context else None
+    return schema if isinstance(schema, dict) and schema else None
+
+
 def _render_template(template: str, values: dict[str, Any]) -> str:
     """Interpolate original template placeholders in a single pass."""
     rendered: list[str] = []
@@ -365,9 +371,15 @@ class StructuredChatMixin:
 
         schema = None
         if fmt_name == "json":
-            schema = kwargs.pop("schema", None) or self.get_combined_schema(
-                name, fmt_name
-            )
+            explicit = kwargs.pop("schema", None)
+            if name not in _LIGHT_INTENTS:
+                schema = (
+                    _skill_output_schema()
+                    or explicit
+                    or self.get_combined_schema(name, fmt_name)
+                )
+            else:
+                schema = explicit or self.get_combined_schema(name, fmt_name)
 
         from aiproviders.skills.compose import compose_messages
 

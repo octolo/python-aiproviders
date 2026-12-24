@@ -13,7 +13,7 @@ from aiproviders.contracts import (
     RunResult,
     StepResult,
 )
-from aiproviders.definitions.contracts import DefinitionScope, SkillSpec
+from aiproviders.definitions.contracts import DefinitionScope, SkillSpec, thaw_value
 from aiproviders.definitions.exceptions import PolicyResolutionError
 from aiproviders.definitions.filesystem import FilesystemRegistry
 from aiproviders.definitions.resolver import ProfileResolver
@@ -244,6 +244,8 @@ class Agent:
         last_result: Any = None
         status = "completed"
         skill = context.selected_skill
+        if skill is not None and skill.output_schema is not None:
+            context.skill_output_schema = thaw_value(skill.output_schema)
 
         for step in range(max_steps):
             self._ensure_run_can_continue(context)

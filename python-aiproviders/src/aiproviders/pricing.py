@@ -18,6 +18,9 @@ _PRICES: dict[str, dict[str, tuple[float, float]]] = {
         "claude-3-5-sonnet-latest": (3.00, 15.00),
     },
     "google": {
+        "gemini-3.1-flash-lite": (0.10, 0.40),
+        "gemini-flash-lite-latest": (0.10, 0.40),
+        "gemini-flash-latest": (0.15, 0.60),
         "gemini-2.5-flash": (0.15, 0.60),
         "gemini-2.0-flash": (0.10, 0.40),
     },

@@ -99,11 +99,27 @@ class BedrockProvider(StructuredChatMixin, AIProviderBase):
         return bool(os.getenv("AWS_PROFILE"))
 
     def is_config_ready(self, config: dict[str, Any] | None = None) -> bool:
-        return bool(self._region()) and self._has_credentials()
+        if config is not None:
+            return bool(self._region()) and self._has_credentials()
+        indexes = getattr(self, "get_config_indexes", None)
+        use_index = getattr(self, "use_config_index", None)
+        if not callable(indexes) or not callable(use_index):
+            return bool(self._region()) and self._has_credentials()
+        previous = getattr(self, "config_index", 1)
+        try:
+            for index in indexes():
+                use_index(index)
+                if bool(self._region()) and self._has_credentials():
+                    return True
+            return False
+        finally:
+            use_index(previous)
 
     def get_missing_config_keys(
         self, config: dict[str, Any] | None = None
     ) -> list[str]:
+        if config is None and self.is_config_ready():
+            return []
         missing: list[str] = []
         if not self._region():
             missing.append("REGION")

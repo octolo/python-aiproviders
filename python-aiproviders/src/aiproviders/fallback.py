@@ -45,17 +45,31 @@ def prompt_compare(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str
     results: list[dict[str, Any]] = []
     prompt_kwargs = _prompt_kwargs(kwargs)
     for provider in providers:
-        started = time.time()
-        item: dict[str, Any] = {
-            "name": getattr(provider, "name", ""),
-            "provider": provider,
-        }
+        indexes = (
+            provider.get_config_indexes()
+            if hasattr(provider, "get_config_indexes")
+            else [1]
+        )
+        previous = getattr(provider, "config_index", 1)
         try:
-            item["result"] = provider.prompt(instruction, **prompt_kwargs)
-        except Exception as exc:  # noqa: BLE001
-            item["error"] = str(exc)
-        item["response_time"] = round(time.time() - started, 3)
-        results.append(item)
+            for config_index in indexes:
+                if hasattr(provider, "use_config_index"):
+                    provider.use_config_index(config_index)
+                started = time.time()
+                item: dict[str, Any] = {
+                    "name": getattr(provider, "name", ""),
+                    "provider": provider,
+                    "config_index": config_index,
+                }
+                try:
+                    item["result"] = provider.prompt(instruction, **prompt_kwargs)
+                except Exception as exc:  # noqa: BLE001
+                    item["error"] = str(exc)
+                item["response_time"] = round(time.time() - started, 3)
+                results.append(item)
+        finally:
+            if hasattr(provider, "use_config_index"):
+                provider.use_config_index(previous)
     return results
 
 

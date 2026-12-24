@@ -253,6 +253,39 @@ def test_allowlist_intersects_execution_and_environment(monkeypatch):
     assert results[0]["name"] == "scaleway"
 
 
+def test_first_retries_the_next_config_slot(monkeypatch):
+    openai = OpenAIProvider()
+    if not hasattr(openai, "get_config_indexes"):
+        pytest.skip("ProviderKit config indexes are unavailable")
+    calls: list[tuple[str, int]] = []
+
+    def openai_run(payload):
+        calls.append((payload["type"], openai.config_index))
+        if openai.config_index == 1:
+            raise NoTokenError("openai: insufficient_quota")
+        if payload["type"] == "planner":
+            return {"intent": "extract", "format": "json", "confidence": 1.0}
+        return {"content": "ok", "result": {"entities": []}}
+
+    monkeypatch.setattr(openai, "run_llm_provider", openai_run)
+    monkeypatch.setattr(openai, "is_config_ready", lambda config=None: True)
+    monkeypatch.setattr(openai, "are_packages_installed", lambda: True)
+    monkeypatch.setattr(
+        "aiproviders.fallback.get_providers",
+        lambda **kwargs: [openai],
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "key-1")
+    monkeypatch.setenv("OPENAI_API_KEY_2", "key-2")
+
+    results = prompt("extract facts", first=True)
+
+    assert openai.get_config_indexes() == [1, 2]
+    assert calls[0] == ("planner", 1)
+    assert ("planner", 2) in calls
+    assert results[0]["name"] == "openai"
+    assert "error" not in results[0]
+
+
 def test_empty_allowlist_intersection_does_not_call_any_provider(monkeypatch):
     openai = OpenAIProvider()
     scaleway = ScalewayProvider()
