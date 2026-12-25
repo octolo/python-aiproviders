@@ -116,7 +116,10 @@ class Audit:
             "-ll",
             "-ii",
         )
-        self.module(f"{label}: dependency audit", package, "pip_audit", ".")
+        if (package / "manage.py").is_file():
+            self.django_dependency_audit(package)
+        else:
+            self.module(f"{label}: dependency audit", package, "pip_audit", ".")
         self.module(
             f"{label}: dead code",
             package,
@@ -172,11 +175,129 @@ class Audit:
             "--max-average",
             "A",
         )
-        self.module(f"{label}: typing", package, "mypy", "src")
+        if (package / "manage.py").is_file():
+            env = os.environ.copy()
+            env["DJANGO_SETTINGS_MODULE"] = "tests.settings"
+            env["PYTHONPATH"] = os.pathsep.join(
+                [str(package / "src"), str(package), env.get("PYTHONPATH", "")]
+            ).rstrip(os.pathsep)
+            print(
+                f"\n## {label}: typing ({label})\n\n"
+                f"$ DJANGO_SETTINGS_MODULE=tests.settings "
+                f"{sys.executable} -m mypy --config-file mypy.ini src tests/settings.py\n",
+                flush=True,
+            )
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "mypy",
+                    "--config-file",
+                    "mypy.ini",
+                    "src",
+                    "tests/settings.py",
+                ],
+                cwd=package,
+                check=False,
+                env=env,
+            )
+            print(f"\nExit status: {result.returncode}", flush=True)
+            if result.returncode:
+                self.failures.append(f"{label}: typing: exit {result.returncode}")
+        else:
+            self.module(f"{label}: typing", package, "mypy", "src")
         self.build(package)
+
+    def django_dependency_audit(self, package: Path) -> None:
+        label = package.relative_to(ROOT)
+        python_package = ROOT / "python-aiproviders"
+        with TemporaryDirectory(prefix="django-audit-") as directory:
+            root = Path(directory)
+            dist = root / "dist"
+            venv = root / "venv"
+            dist.mkdir()
+            self.module(
+                f"{label}: build python wheel for dependency audit",
+                python_package,
+                "build",
+                "--wheel",
+                "--outdir",
+                str(dist),
+            )
+            self.module(
+                f"{label}: build django wheel for dependency audit",
+                package,
+                "build",
+                "--wheel",
+                "--outdir",
+                str(dist),
+            )
+            wheels = sorted(dist.glob("*.whl"))
+            if len(wheels) != 2:
+                self.failures.append(
+                    f"{label}: expected 2 wheels for dependency audit, found {len(wheels)}"
+                )
+                return
+            self.run(
+                f"{label}: isolated audit environment",
+                ROOT,
+                sys.executable,
+                "-m",
+                "venv",
+                str(venv),
+            )
+            bindir = venv / ("Scripts" if os.name == "nt" else "bin")
+            python = bindir / "python"
+            self.run(
+                f"{label}: install local wheels for dependency audit",
+                ROOT,
+                str(python),
+                "-m",
+                "pip",
+                "install",
+                "--upgrade",
+                "pip",
+                "pip-audit",
+                "Django==5.2.*",
+                *map(str, wheels),
+            )
+            verify = (
+                "from importlib.metadata import version\n"
+                "import aiproviders, django_aiproviders\n"
+                "assert version('aiproviders') == '0.5.0', version('aiproviders')\n"
+                "assert version('django-aiproviders') == '0.5.0'\n"
+                "print('auditing local wheels', aiproviders.__file__, "
+                "django_aiproviders.__file__)\n"
+            )
+            self.run(
+                f"{label}: verify local wheels before dependency audit",
+                ROOT,
+                str(python),
+                "-c",
+                verify,
+            )
+            self.run(
+                f"{label}: dependency audit",
+                ROOT,
+                str(python),
+                "-m",
+                "pip_audit",
+                "--progress-spinner",
+                "off",
+            )
 
 
 def main() -> int:
+    if "--django-deps" in sys.argv:
+        audit = Audit()
+        audit.django_dependency_audit(ROOT / "django-aiproviders")
+        print("\n## Summary")
+        if audit.failures:
+            for failure in audit.failures:
+                print(f"FAILED: {failure}")
+            return 1
+        print("All executed checks passed.")
+        return 0
     packages = (
         [ROOT]
         if (ROOT / "pyproject.toml").is_file()

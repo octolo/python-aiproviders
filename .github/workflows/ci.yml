@@ -79,7 +79,7 @@ jobs:
       - name: Mypy
         run: |
           python -m mypy --config-file python-aiproviders/mypy.ini python-aiproviders/src
-          DJANGO_SETTINGS_MODULE=tests.settings PYTHONPATH=django-aiproviders/src:django-aiproviders python -m mypy --config-file django-aiproviders/mypy.ini django-aiproviders/src
+          DJANGO_SETTINGS_MODULE=tests.settings PYTHONPATH=django-aiproviders/src:django-aiproviders python -m mypy --config-file django-aiproviders/mypy.ini django-aiproviders/src django-aiproviders/tests/settings.py
       - name: Xenon
         run: |
           python -m xenon python-aiproviders/src --exclude '*/migrations/*' --max-absolute C --max-modules B --max-average A
@@ -121,12 +121,12 @@ jobs:
       - name: Audit Django package dependencies
         if: matrix.package == 'django-aiproviders'
         run: |
-          python -m pip install -e ./python-aiproviders -e ./django-aiproviders "Django==5.2.*"
-          python -m pip_audit --progress-spinner off
+          python -m pip install build
+          python scripts/audit.py --django-deps
 
   build:
     name: Build ${{ matrix.package }}
-    needs: [checks, lint, security]
+    needs: [checks, lint, security, postgres, local-audit]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -333,8 +333,55 @@ jobs:
             printf '### Radon maintainability index: %s\n\n```\n%s\n```\n' "$source" "$report" >> "$GITHUB_STEP_SUMMARY"
           done
 
+  postgres:
+    name: PostgreSQL concurrency
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: aiproviders
+          POSTGRES_USER: aiproviders
+          POSTGRES_PASSWORD: aiproviders
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aiproviders -d aiproviders"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AIPROVIDERS_TEST_POSTGRES: "1"
+      POSTGRES_DB: aiproviders
+      POSTGRES_USER: aiproviders
+      POSTGRES_PASSWORD: aiproviders
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: |
+          python -m pip install -e ./python-aiproviders -e ./django-aiproviders pytest pytest-django "Django==5.2.*" psycopg[binary]
+      - name: Django system check
+        working-directory: django-aiproviders
+        run: python manage.py check
+      - name: Django migrations
+        working-directory: django-aiproviders
+        run: python manage.py migrate --noinput
+      - name: Run PostgreSQL concurrency tests
+        working-directory: django-aiproviders
+        run: python -m pytest tests/test_concurrency.py -q --tb=short
+      - name: Run Django tests including concurrency
+        working-directory: django-aiproviders
+        run: python -m pytest -q --tb=short
+
   local-audit:
-    name: Full audit (progressive)
+    name: Full audit
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -346,23 +393,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install audit dependencies
-        id: audit_setup
-        continue-on-error: true
         run: |
           python -m pip install -e "./python-aiproviders" -e "./django-aiproviders" "Django==5.2.*"
           python -m pip install "ruff==0.15.18" mypy django-stubs bandit pip-audit vulture radon xenon pytest pytest-django pytest-cov build twine
-      - name: Report setup failure
-        if: steps.audit_setup.outcome == 'failure'
-        run: |
-          echo "::warning::Audit dependencies could not be installed; the full audit did not run."
-          echo "Audit dependencies could not be installed; the full audit did not run." >> "$GITHUB_STEP_SUMMARY"
       - name: Run audit
-        id: audit
-        if: steps.audit_setup.outcome == 'success'
-        continue-on-error: true
         run: make audit PYTHON=python
-      - name: Report audit findings
-        if: steps.audit.outcome == 'failure'
-        run: |
-          echo "::warning::The full audit reported failures; see the audit step."
-          echo "Full audit reported failures; see the audit step." >> "$GITHUB_STEP_SUMMARY"
