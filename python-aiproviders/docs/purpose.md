@@ -13,7 +13,7 @@ The library enables you to:
    - Dependency validation (API keys, packages)
 
 2. **Run AI tasks** across providers:
-   - Prompt: agent loop (plan intent+format → execute → memory)
+   - Prompt: agent loop (policy → optional skill → plan intent+format → execute → memory)
    - Planner: chooses intent and format from instruction, conversation, context
    - Classify: intent classification with a label from a list
    - Generate: document generation with instruction, conversation, context
@@ -65,3 +65,4 @@ Implemented:
 - Document generation with context
 - Fallback across providers when one fails
 - Unified API across different LLM backends
+- Business assistants from versioned role, skill, and profile definitions

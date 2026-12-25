@@ -1,13 +1,15 @@
 # Agent Architecture
 
-This document describes the current agent loop: planner, executor, router, formats, schemas, and traces.
+This document describes the current agent loop: policy, planner, executor, router, formats, schemas, and traces.
 
 ## Flow
 
 ```mermaid
 flowchart TB
     INST[instruction] --> FACADE["prompt() / Agent.run()"]
-    FACADE --> PLAN[Planner]
+    FACADE --> POLICY[Effective policy]
+    POLICY --> SKILL[Optional skill selection]
+    SKILL --> PLAN[Planner]
     PLAN --> EXEC[Executor]
     EXEC --> TOOL{registered tool?}
     TOOL -->|yes| RUNTOOL[ToolRegistry]
@@ -22,6 +24,8 @@ flowchart TB
 ## Facade
 
 `AIProviderBase.prompt()` still runs the historical loop and returns `result`, `steps`, `memory`, `usage`, and ordered `traces`. A run that hits `max_steps` returns status `max_steps` with the partial traces instead of raising.
+
+The effective policy is bound before skill selection, planning, tools, compare, or summary. `None` means unconstrained. An empty allowlist denies every candidate. A caller budget can only lower a ceiling.
 
 When `assistant_profile`, `role`, or `skill` is set, the agent resolves definitions, optionally selects one skill, and then either runs the filtered planner loop or a declared workflow. See [DEFINITIONS.md](DEFINITIONS.md).
 
@@ -43,7 +47,7 @@ The router applies, in order: allowlist, explicit provider, model availability, 
 
 ## Context and budgets
 
-Each run owns an `ExecutionContext`: state, steps, traces, usages, deadline, and policy. `budget={"max_tokens": N}`, `budget={"max_cost": X}`, and `budget={"deadline_seconds": S}` stop the next step when the limit is reached. Unknown cost blocks a strict monetary budget.
+Each run owns an `ExecutionContext`: state, steps, traces, usages, deadline, and policy. `budget={"max_tokens": N}`, `budget={"max_cost": X}`, and `budget={"deadline_seconds": S}` stop the next step when the limit is reached. The effective ceiling is the minimum of the defined values. Zero is a real ceiling. Unknown cost blocks a strict monetary budget. The rendered prompt, including role and skill instructions, is estimated before transport.
 
 ## Actions, formats, schemas
 

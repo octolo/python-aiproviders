@@ -76,7 +76,7 @@ These rules must always be followed.
    - Dependency validation (API keys, packages)
 
 2. **Run AI tasks** across providers:
-   - Prompt: agent loop (plan intent+format → execute → memory)
+   - Prompt: agent loop (policy → optional skill → plan intent+format → execute → memory)
    - Planner: chooses intent and output format from instruction, conversation, context
    - Classify: intent classification with labels
    - Generate: document generation with instruction, conversation, context
@@ -350,6 +350,9 @@ Before producing output, ensure:
 
 - `purpose.md`: Detailed project purpose and goals
 - `structure.md`: Detailed project structure and module organization
+- `agent.md`: Agent loop, routing policy, formats, and schemas
+- `DEFINITIONS.md`: Role, skill, and assistant profile JSON
+- `CONVERSATIONS.md`: Django conversation API and migrations
 - `development.md`: Development guidelines and best practices
 - `README.md`: General project information
 

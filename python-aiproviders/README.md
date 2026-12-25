@@ -56,7 +56,7 @@ aiproviders prompt --instruction "1 + 1" --chat
 aiproviders prompt --instruction "1 + 1" --intent chat --output text
 
 # Resolve a business assistant from JSON definitions
-aiproviders prompt --instruction "Analyse ce contrat" --assistant-profile legal_assistant --skill contract_analysis --skill-input ./contract.json
+aiproviders prompt --instruction "Analyze this contract" --assistant-profile legal_assistant --skill contract_analysis --skill-input ./contract.json
 
 # List models from configured providers
 aiproviders models
@@ -199,9 +199,9 @@ resolved = ProfileResolver(registry).resolve(
 )
 ```
 
-See [docs/DEFINITIONS.md](docs/DEFINITIONS.md) and [docs/COMPAT_0.6.0.md](docs/COMPAT_0.6.0.md).
-
-See [docs/COMPAT_0.2.x.md](docs/COMPAT_0.2.x.md) and [docs/COMPAT_0.3.0.md](docs/COMPAT_0.3.0.md).
+See [docs/DEFINITIONS.md](docs/DEFINITIONS.md), [docs/agent.md](docs/agent.md),
+[docs/CONVERSATIONS.md](docs/CONVERSATIONS.md), and
+[docs/COMPAT_0.6.0.md](docs/COMPAT_0.6.0.md).
 
 ## Project Structure
 
@@ -214,7 +214,9 @@ python-aiproviders/
 │   │   └── schemas/       # JSON schemas for structured output
 │   ├── agent.py           # Agent, planner, executor
 │   ├── definitions/       # Role, skill, and profile contracts
+│   ├── policy.py          # Effective allowlists and numeric ceilings
 │   ├── routing.py         # Router and routing policy
+│   ├── skills/            # Skill selection and workflow execution
 │   ├── tools.py           # Tool registry
 │   ├── commands/         # CLI commands
 │   └── helpers.py         # get_ai_providers, prompt, etc.
@@ -232,15 +234,14 @@ python-aiproviders/
 
 ## Documentation
 
+- [docs/README.md](docs/README.md) – Documentation index
 - [docs/purpose.md](docs/purpose.md) – Project purpose and goals
 - [docs/structure.md](docs/structure.md) – Project structure
 - [docs/agent.md](docs/agent.md) – Agent architecture (planner, loop, formats, schemas)
 - [docs/DEFINITIONS.md](docs/DEFINITIONS.md) – Role, skill, and assistant profile JSON
-- [docs/COMPAT_0.6.0.md](docs/COMPAT_0.6.0.md) – Role and skill execution notes
+- [docs/CONVERSATIONS.md](docs/CONVERSATIONS.md) – Django conversation API
+- [docs/COMPAT_0.6.0.md](docs/COMPAT_0.6.0.md) – Role, skill, and security notes
 - [docs/STABILIZATION.md](docs/STABILIZATION.md) – FIX-01 to FIX-10 status and limits
-- [docs/RAPPORT_ROLES_SKILLS.md](docs/RAPPORT_ROLES_SKILLS.md) – Closure report for roles and skills
-- [docs/RAPPORT_PLAN3_STABILISATION_SECURITE.md](docs/RAPPORT_PLAN3_STABILISATION_SECURITE.md) – Plan 3 closure report
-- [docs/PLAN_STABILISATION_SECURITE_AIPROVIDERS.md](docs/PLAN_STABILISATION_SECURITE_AIPROVIDERS.md) – Plan 3 source document
 - [docs/development.md](docs/development.md) – Development guidelines
 - [docs/AI.md](docs/AI.md) – AI assistant guidelines
 

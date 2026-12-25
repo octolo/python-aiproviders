@@ -16,7 +16,7 @@ python-aiproviders/
 │       │   │   ├── classify.json
 │       │   │   └── generate.json
 │       │   ├── formats/       # Output type configs (json, html, text, xml, csv)
-│       │   └── schemas/       # JSON schemas for structured output
+│       │   ├── schemas/       # JSON schemas for structured output
 │       │   ├── chat.py        # Shared structured chat helpers
 │       │   ├── http.py        # JSON HTTP helper
 │       │   ├── openai_compat.py  # OpenAI-compatible mixin
@@ -37,6 +37,10 @@ python-aiproviders/
 │       │   ├── models.py      # List models
 │       │   └── llama.py       # Install local GGUF models
 │       ├── definitions/       # Role, skill, and profile contracts
+│       ├── skills/            # Skill selection and workflows
+│       ├── agent.py           # Agent loop
+│       ├── policy.py          # Allowlist intersection and ceilings
+│       ├── routing.py         # Router and routing policy
 │       ├── helpers.py         # get_ai_providers, prompt, etc.
 │       ├── cli.py             # CLI interface
 │       └── __main__.py        # Entry point for package execution
@@ -69,7 +73,7 @@ The `providers/` directory contains AI provider implementations:
 The `helpers.py` module provides:
 - `get_ai_providers()`: Get AI providers from various sources
 - `get_ai_provider()`: Get a specific provider by attribute search
-- `prompt()`: Run agent loop (plan → execute → memory) using AI providers
+- `prompt()`: Run agent loop (policy → plan → execute → memory) using AI providers
 
 ### ProviderKit Integration
 

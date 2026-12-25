@@ -1,6 +1,6 @@
 # Compatibility notes for 0.3.0
 
-These notes cover the Lot B agent and router split. The historical `prompt()` facade stays available.
+These notes cover the agent and router split. The historical `prompt()` facade stays available.
 
 ## Facade
 

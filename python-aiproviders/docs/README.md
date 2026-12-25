@@ -1,36 +1,30 @@
-## Assistant Guidelines
+# Documentation
 
-This file provides general guidelines for the AI assistant working on this project.
+- [purpose.md](purpose.md) – Project purpose and goals
+- [structure.md](structure.md) – Project structure
+- [agent.md](agent.md) – Agent architecture, routing policy, formats, and schemas
+- [DEFINITIONS.md](DEFINITIONS.md) – Role, skill, and assistant profile JSON
+- [CONVERSATIONS.md](CONVERSATIONS.md) – Django conversation API and migrations
+- [COMPAT_0.6.0.md](COMPAT_0.6.0.md) – Roles, skills, and security notes
+- [COMPAT_0.5.0.md](COMPAT_0.5.0.md) – Summarization notes
+- [COMPAT_0.4.0.md](COMPAT_0.4.0.md) – Conversation model notes
+- [COMPAT_0.3.0.md](COMPAT_0.3.0.md) – Agent and router notes
+- [COMPAT_0.2.x.md](COMPAT_0.2.x.md) – Early stabilization notes
+- [STABILIZATION.md](STABILIZATION.md) – FIX-01 to FIX-10 status and limits
+- [development.md](development.md) – Development guidelines
+- [AI.md](AI.md) – AI assistant guidelines
 
-For detailed information, refer to:
-- `AI.md` – Condensed reference guide for AI assistants (start here)
-- `purpose.md` – Project purpose and goals
-- `structure.md` – Project structure and module organization
-- `agent.md` – Agent architecture (planner, loop, formats, schemas)
-- `development.md` – Development guidelines and best practices
-
-### Quick Reference
+## Quick reference
 
 - Use `python -m pytest` for tests and `python -m ruff check .` for lint
 - Use `python -m pip install -e .` from this package directory for local development
-- Maintain clean module organization and separation of concerns
-- Default to English for all code artifacts
-- Follow Python best practices and quality standards
-- Keep dependencies minimal and prefer standard library
+- Keep module organization and separation of concerns
+- Write code artifacts and documentation in English
+- Keep dependencies minimal and prefer the standard library
 
-### aiproviders-Specific Guidelines
+## Provider guidelines
 
-- **Provider development**: All providers must inherit from `AIProviderBase` and implement `_run_llm_provider_impl` (and optionally planner, classify, generate)
-- **ProviderKit integration**: Use ProviderKit for provider management, discovery, and configuration
-- **API keys**: Never hardcode API keys, use environment variables with provider-specific prefixes
-- **Structured output**: Use JSON schemas and format templates for consistency
-
-### Provider Implementation Checklist
-
-When creating a new provider:
-- [ ] Inherit from `AIProviderBase`
-- [ ] Define `name`, `display_name`, and `description`
-- [ ] Set `required_packages` and `config_keys` if needed
-- [ ] Implement `_run_llm_provider_impl` and optionally `{provider}_planner`, `{provider}_classify`, `{provider}_generate`
-- [ ] Use actions, formats and schemas from `actions/`, `formats/` and `schemas/`
-- [ ] Handle errors gracefully
+- All providers inherit from `AIProviderBase` and implement `_run_llm_provider_impl`
+- Use ProviderKit for discovery and configuration
+- Never hardcode API keys; use provider-specific environment variables
+- Use JSON schemas and format templates for structured output

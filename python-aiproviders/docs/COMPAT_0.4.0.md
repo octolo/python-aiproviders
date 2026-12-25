@@ -1,6 +1,6 @@
 # Compatibility notes for 0.4.0
 
-These notes cover the Lot C conversation models and API.
+These notes cover the conversation models and API.
 
 ## Durable conversations
 
@@ -16,4 +16,4 @@ The owner is the authenticated Django user. `AIPROVIDERS_CONVERSATION_SCOPE` may
 
 `/aiproviders/prompt/` remains available and returns a deprecation notice on JSON POST. Old Handle rows are not regrouped into conversations.
 
-Schema changes are in the models. Generate and apply the Django migration in the consuming project before using the new routes against an existing database.
+Apply the package migration `0002_handle_error_handle_request_id_handle_run_id_and_more` before using the new routes against an existing database.

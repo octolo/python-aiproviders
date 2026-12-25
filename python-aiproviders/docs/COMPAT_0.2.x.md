@@ -1,6 +1,6 @@
 # Compatibility notes for 0.2.x
 
-These notes cover the Lot A stabilization changes. They are semantic corrections, not a new public agent API.
+These notes cover the early stabilization changes. They are semantic corrections, not a new public agent API.
 
 ## Structured JSON
 

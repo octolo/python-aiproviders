@@ -1,7 +1,7 @@
 # Compatibility notes for 0.6.0
 
-These notes cover Lot 2 execution of roles and skills, plus Plan 3
-stabilization. The package version is still `0.5.0` until a release is
+These notes cover role and skill execution, plus the later security
+hardening. The package version is still `0.5.0` until a release is
 authorized.
 
 ## Historical calls
@@ -31,7 +31,7 @@ These statuses are functional results. They are not provider failures.
 ## CLI
 
 ```bash
-aiproviders prompt --instruction "Analyse ce contrat" \
+aiproviders prompt --instruction "Analyze this contract" \
   --assistant-profile legal_assistant --skill auto \
   --skill-input ./contract.json
 ```
@@ -73,10 +73,9 @@ Optional summary ceilings: `AIPROVIDERS_SUMMARY_MAX_TOKENS` and
 ceiling, the summary uses the stricter value.
 
 See [STABILIZATION.md](STABILIZATION.md) for FIX status and remaining limits.
-See [RAPPORT_PLAN3_STABILISATION_SECURITE.md](RAPPORT_PLAN3_STABILISATION_SECURITE.md)
-for the Plan 3 closure report.
 
 ## Limits
 
 Streaming, RAG, and multi-skill composition stay out of scope. SQLite tests do
-not demonstrate `select_for_update` isolation.
+not demonstrate `select_for_update` isolation. PostgreSQL concurrency checks
+run when `AIPROVIDERS_TEST_POSTGRES=1` is set.

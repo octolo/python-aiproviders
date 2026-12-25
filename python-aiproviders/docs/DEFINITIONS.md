@@ -72,7 +72,7 @@ See `src/aiproviders/definitions/defaults/roles/lawyer.json`.
   a network resource.
 
 `input_schema` applies to structured `skill_input`, not to the free-text user
-message. Workflow execution is Lot 2.
+message. Missing required input returns `requires_input` before generation.
 
 Builtin examples:
 
@@ -180,8 +180,12 @@ planner loop.
 - Explicit skill: no selector call
 - Auto: selector sees slug, version, name, description, and required inputs
 - Instructions mode: planner actions are limited to `allowed_actions`
+- An instructions skill keeps its declared output format
 - Workflow mode: steps run in declared order; model `next` is ignored
 - Missing `skill_input` returns `requires_input` before any workflow call
+- `allow_no_skill=false` requires a selected skill, even when the intent is forced
+- A selector answer with `skill_slug=null` and `skill_version=null` is a valid
+  "no skill" choice when the profile allows it
 
 Role and skill instructions are appended to the trusted system prompt. User
 text, conversation, and summaries stay in the untrusted user/context payload.
@@ -230,7 +234,7 @@ Create a thread with a pinned profile:
 
 ```http
 POST /aiproviders/conversations/
-{"title": "Analyse contrat", "assistant_profile": {"slug": "legal_assistant", "version": 1}}
+{"title": "Contract review", "assistant_profile": {"slug": "legal_assistant", "version": 1}}
 ```
 
 Each turn may send `skill` and `skill_input`. The Handle stores the profile,
@@ -242,4 +246,5 @@ role, and skill revisions used for that run.
 - A unique remaining candidate is not selected automatically.
 - SQLite and filesystem loaders do not replace Django publication transactions.
 - Admin capability warnings inspect configured providers. They do not fake a live model check when no provider is ready.
-- SQLite tests do not demonstrate `select_for_update` isolation.
+- SQLite tests do not demonstrate `select_for_update` isolation. PostgreSQL
+  concurrency checks run when `AIPROVIDERS_TEST_POSTGRES=1` is set.

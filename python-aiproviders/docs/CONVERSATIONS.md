@@ -1,4 +1,4 @@
-# Conversation policy (Lot C)
+# Conversation policy
 
 These decisions apply to the Django conversation API.
 

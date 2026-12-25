@@ -1,6 +1,6 @@
 # django-aiproviders
 
-Django integration for [aiproviders](../python-aiproviders/README.md). Provides a virtual provider admin, optional handle traces, and a staff-only prompt widget.
+Django integration for [aiproviders](../python-aiproviders/README.md). It provides a virtual provider admin, Handle traces, staff conversations, and a prompt widget.
 
 ## Installation
 
@@ -47,7 +47,9 @@ python manage.py summarize_conversations
 This compact command writes a versioned summary and keeps every original message.
 
 Roles, skills, and assistant profiles use the same JSON contracts as the Python
-package. After the additive schema migration is applied:
+package. Apply `0004_conversation_profile_digest_and_more` and
+`0005_handle_request_fingerprint` before using pinned conversations and
+full-payload replay. Then:
 
 ```bash
 python manage.py import_ai_definitions --builtin --dry-run
@@ -65,7 +67,7 @@ POST /aiproviders/conversations/
 {"assistant_profile": "legal_assistant"}
 
 POST /aiproviders/conversations/<id>/messages/
-{"content": "Analyse les clauses", "request_id": "t1", "skill": "auto", "skill_input": {"document": "..."}}
+{"content": "Analyze the clauses", "request_id": "t1", "skill": "auto", "skill_input": {"document": "..."}}
 ```
 
 `GET /aiproviders/profiles/` lists the public catalog. Conversations without a

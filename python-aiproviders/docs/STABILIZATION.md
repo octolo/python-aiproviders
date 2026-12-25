@@ -1,8 +1,8 @@
 # Stabilization status
 
-Reference HEAD: `892de24` (`0.5.0`). The working tree implements Plan 3
-security and stabilization. The package version stays `0.5.0` until a release
-is authorized. No paid API was called during the local checks.
+The packages remain at `0.5.0` until a release is authorized. The notes below
+describe the current security and recovery behavior. No paid API is required
+for the automated checks.
 
 ## FIX-01 to FIX-10
 
@@ -17,9 +17,9 @@ is authorized. No paid API was called during the local checks.
 | FIX-07 | Corrected | Compaction uses the model window when known, a conservative configured cap otherwise, and an explicit summary budget. Tests: `test_r34_model_window_caps_the_configured_context`, `test_compact_respects_threshold_unless_forced`, `test_r36_summary_usage_is_persisted_on_the_summary_row`. |
 | FIX-08 | Corrected with a remaining tool limit | Empty tool allowlists deny every tool. Non-idempotent timeouts are not retried. Tests: `test_r29_empty_tool_allowlist_never_calls_the_tool`, `test_r30_non_idempotent_timeout_is_not_retried`. A thread still cannot cancel an external side effect. |
 | FIX-09 | Corrected | Schema validation still uses jsonschema. Selector `null`/`null` is a usable result. Tests: `test_schema_enforces_max_length_and_rejects_unknown_keywords`, `test_r23_null_skill_choice_is_usable_through_real_dispatch`. |
-| FIX-10 | Corrected locally | Full audit is blocking. Django dependency audit installs the local wheels. Typing includes `tests/settings.py`. PostgreSQL CI is declared. Local matrix: Python 3.12 / Django 5.2, Python 3.10 / Django 4.2, and Python 3.14 / Django 5.2. Wheels were installed outside the checkout. GitHub Actions was not re-run because the work is unpushed. |
+| FIX-10 | Corrected locally | Full audit is blocking. Django dependency audit installs the local wheels. Typing includes `tests/settings.py`. PostgreSQL CI is declared. Local matrix: Python 3.12 / Django 5.2, Python 3.10 / Django 4.2, and Python 3.14 / Django 5.2. Wheels were installed outside the checkout. This page records those local checks. |
 
-## Plan 3 decisions
+## Security decisions
 
 - `None` means unconstrained. An empty allowlist denies every candidate.
 - Effective policy is bound before skill selection, planner, tools, compare, and summary.
@@ -32,8 +32,8 @@ is authorized. No paid API was called during the local checks.
 
 ## Remaining limits
 
-- SQLite tests cover idempotence, HTTP 409, and stale-worker recovery. Concurrent `select_for_update` checks passed locally on PostgreSQL 17.11: 5 concurrency tests, 103 Django tests, 0 skipped.
+- SQLite tests cover idempotence, HTTP 409, and stale-worker recovery. Concurrent `select_for_update` checks passed locally on PostgreSQL 17.11.
 - Tool timeouts cannot guarantee cancellation of an external effect.
 - Monetary ceilings are local estimates. Unknown cost is stored as unknown, never as zero.
 - Streaming, RAG, and multi-skill composition stay out of scope.
-- Remote CI, audit on GitHub, and a 0.6.0 release still require an authorized push.
+- A 0.6.0 release still requires an authorized version bump and publication.

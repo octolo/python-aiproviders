@@ -1,6 +1,6 @@
 # Compatibility notes for 0.5.0
 
-These notes cover Lot D summarization.
+These notes cover conversation summarization.
 
 ## Context packing
 
@@ -16,7 +16,7 @@ Summary tokens and unknown cost are stored on `ConversationSummary.usage` and on
 
 ## Commands
 
-`python manage.py summarize_conversations` compact conversations. No Celery worker is required.
+`python manage.py summarize_conversations` compacts conversations. No Celery worker is required.
 
 ## Routing, models, and operations
 
