@@ -5,6 +5,7 @@ Date locale des vérifications : 25 décembre 2026.
 ## 1. Commits et fichiers
 
 - Commit de départ : `09c501997f3b7e10a710c00f94644c278008bcbc` (`main`, version `0.5.0`). Ce HEAD est deux commits documentaires après la référence auditée `95eb0273fa7ede2f52370036156734cbc643a215`.
+- Commit 0.6.0 poussé : `78cbc3a9dfc168f49f4c797b0bfa9a3ddda517b8` (`Unify execution policy and budgets, then bump both packages to 0.6.0.`).
 - Version : `0.6.0`. Publication PyPI non effectuée.
 - Aucune clé API, aucune donnée réelle, aucun appel LLM facturé. Providers, transports, tarifs et bases de test uniquement.
 - Aucune migration ajoutée.
@@ -128,9 +129,9 @@ Les tests U01–U29 ont d'abord été écrits pour échouer sur ces cas, puis le
 | U27 | Passé | Summary invalide : Handle +1, usage 12, aucun `ConversationSummary` nouveau. |
 | U28 | Passé | Sans profil : `max_tokens=40`, `max_cost=0.5` transmis. Fenêtre candidats `min(8192, 1024)=1024`. |
 | U29 | Passé | Replay même `request_id` : un seul appel, `replayed=True`. Droits/scopes : R25, R26, R38. |
-| U30 | Passé localement | Suites historiques + `test_plan3_security.py` Python/Django + démo plan 3. |
-| U31 | Passé localement | PostgreSQL 17.11 : 5 tests de concurrence, 0 skip. Suite Django PostgreSQL : 108 réussis. |
-| U32 | Passé localement | Matrice 3.10/4.2 et 3.12/5.2, PostgreSQL, audit bloquant, typing et wheels 0.6.0. CI GitHub à confirmer après push. |
+| U30 | Passé localement et en CI | Suites historiques + `test_plan3_security.py` Python/Django + démo plan 3. |
+| U31 | Passé localement et en CI | PostgreSQL 17.11 : 5 tests de concurrence, 0 skip. Suite Django PostgreSQL : 108 réussis. Job CI PostgreSQL concurrency : success. |
+| U32 | Passé localement et en CI | Matrice 3.10/4.2 et 3.12/5.2, PostgreSQL, audit bloquant, typing et wheels 0.6.0. Run GitHub Actions 51774822923 : success. |
 
 Matrice croisée réellement exécutée : `test_cross_legacy_router_allowlist_matrix` (env `None` / vide / `allowed` / `blocked` × Router explicite). Les autres combinaisons (profil, tools, limites, selector, fallback, Django) sont couvertes par les tests U/R nommés, pas par le produit cartésien complet.
 
@@ -177,7 +178,21 @@ Couverture audit : Python 81 %, Django 75 %.
 
 ### Passé en CI
 
-À renseigner après le run GitHub Actions du commit 0.6.0.
+Run [Tests #9](https://github.com/octolo/python-aiproviders/actions/runs/51774822923) sur `78cbc3a` : `completed` / `success`, 2 min 37 s. Les 11 jobs ont réussi :
+
+- Python 3.10 / Django 4.2
+- Python 3.12 / Django 5.2
+- Lint (Ruff, Vulture, Mypy, Xenon)
+- Security python-aiproviders
+- Security django-aiproviders
+- PostgreSQL concurrency
+- Full audit
+- Radon maintainability
+- Build python-aiproviders
+- Build django-aiproviders
+- Install built wheels in a clean environment
+
+Avertissements restants : actions `actions/checkout@v4`, `actions/setup-python@v5`, `actions/upload-artifact@v4` et `actions/download-artifact@v4` ciblent encore Node.js 20.
 
 ### Non exécuté
 
