@@ -28,11 +28,19 @@ from aiproviders.exceptions import (
     UnsupportedCapabilityError,
 )
 from aiproviders.fallback import resolve_allowed_providers
-from aiproviders.policy import parse_limit, strictest_limit
-from aiproviders.routing import Route, Router, RoutingPolicy
+from aiproviders.policy import copy_allowlist, parse_limit, strictest_limit
+from aiproviders.routing import (
+    Route,
+    Router,
+    RoutingPolicy,
+    apply_env_allowlist,
+    merge_policies,
+    validate_routing_policy,
+)
 from aiproviders.runtime import (
     bind_execution_context,
     bind_llm_runner,
+    current_execution_context,
     current_llm_runner,
 )
 from aiproviders.skills.executor import SkillWorkflowExecutor
@@ -145,16 +153,21 @@ class Agent:
     ) -> RunResult:
         inherited = current_llm_runner()
         runner = self.router or inherited
-        self._bind_inherited_policy(runner)
-        self._ensure_provider_allowed()
+        effective = self._resolve_run_policy(runner)
+        self._ensure_provider_allowed(effective)
         context = ExecutionContext(
             run_id=request.request_id or uuid.uuid4().hex,
             request=request,
             budget=_validated_budget(budget),
-            policy=self.policy,
+            policy=effective,
             started_at=time.monotonic(),
         )
         self._apply_policy_budget(context)
+        max_steps = _effective_max_steps(max_steps, context.budget)
+        if context.budget.get("max_attempts") == 0 or (
+            isinstance(effective, RoutingPolicy) and effective.max_attempts == 0
+        ):
+            raise PolicyDeniedError("No allowed AI provider is available.")
         intent = _resolve_option(forced_intent, request.intent, "intent")
         output_type = _resolve_option(forced_format, request.output_type, "output_type")
         tier = _resolve_option(forced_tier, request.tier, "tier")
@@ -174,6 +187,8 @@ class Agent:
             runner = self._effective_runner(runner, context)
             bind = bind_llm_runner(runner) if runner is not None else nullcontext()
             with bind:
+                if max_steps <= 0:
+                    return _run_result(context, None, [], "max_steps")
                 if resolved is not None and resolver is not None:
                     prepared = self._prepare_business(
                         context,
@@ -355,6 +370,8 @@ class Agent:
         forced_model: str,
         max_steps: int,
     ) -> RunResult | int:
+        if max_steps <= 0:
+            return _run_result(context, None, [], "max_steps")
         early = self._selection_gate(resolved, request)
         if early is not None:
             return _run_result(context, early[0], [], early[1])
@@ -400,9 +417,11 @@ class Agent:
             role=request.role,
             skill=request.skill,
             scope=_scope(request.scope),
-            allowed_providers=_policy_providers(self.policy),
+            allowed_providers=_policy_providers(context.policy or self.policy),
             allowed_skills=self.allowed_skills,
-            allowed_tools=_effective_tools(self.allowed_tools, self.policy),
+            allowed_tools=_effective_tools(
+                self.allowed_tools, context.policy or self.policy
+            ),
             registered_tools=list(getattr(self.provider, "tools", {}) or {}),
             max_tokens=budget.get("max_tokens"),
             max_cost=budget.get("max_cost"),
@@ -487,14 +506,16 @@ class Agent:
                 resolved,
                 None,
                 selection_mode="auto",
-                allowed_tools=_effective_tools(self.allowed_tools, self.policy),
+                allowed_tools=_effective_tools(
+                    self.allowed_tools, _active_policy(self)
+                ),
             )
         return resolver.bind_skill(
             resolved,
             skill,
             selection_mode="auto" if skill is not None else "none",
             confidence=confidence,
-            allowed_tools=_effective_tools(self.allowed_tools, self.policy),
+            allowed_tools=_effective_tools(self.allowed_tools, _active_policy(self)),
         )
 
     def _input_gate(
@@ -547,24 +568,63 @@ class Agent:
             status = "budget_exhausted"
         return _run_result(context, result, steps, status)
 
-    def _bind_inherited_policy(self, runner: Any) -> None:
-        if self.policy is not None:
-            return
+    def _resolve_run_policy(self, runner: Any) -> RoutingPolicy:
+        sources: list[RoutingPolicy | None] = [
+            validate_routing_policy(self.policy),
+        ]
+        if isinstance(self.router, Router):
+            sources.append(self.router.policy)
         if isinstance(runner, Router):
-            self.policy = runner.policy
+            sources.append(runner.policy)
+        inherited_context = current_execution_context()
+        if inherited_context is not None and isinstance(
+            inherited_context.policy, RoutingPolicy
+        ):
+            sources.append(inherited_context.policy)
+        effective = apply_env_allowlist(merge_policies(*sources))
+        if self.allowed_tools is not None:
+            effective.allowed_tools = intersect_tool_sets(
+                effective.allowed_tools, self.allowed_tools
+            )
+        if effective.allowed_providers is not None and not effective.allowed_providers:
+            raise PolicyDeniedError("No allowed AI provider is available.")
+        return effective
 
     def _apply_policy_budget(self, context: ExecutionContext) -> None:
-        if self.policy is not None:
+        policy = context.policy if isinstance(context.policy, RoutingPolicy) else None
+        inherited = current_execution_context()
+        if inherited is not None and inherited is not context:
+            for key in (
+                "max_tokens",
+                "max_cost",
+                "max_output_tokens",
+                "max_steps",
+                "max_attempts",
+                "deadline_seconds",
+            ):
+                if inherited.budget.get(key) is not None:
+                    context.budget[key] = strictest_limit(
+                        context.budget.get(key), inherited.budget.get(key)
+                    )
+            if inherited.deadline is not None:
+                context.deadline = inherited.deadline
+        if policy is not None:
             context.budget["max_tokens"] = strictest_limit(
-                context.budget.get("max_tokens"), self.policy.max_tokens
+                context.budget.get("max_tokens"), policy.max_tokens
             )
             context.budget["max_cost"] = strictest_limit(
-                context.budget.get("max_cost"), self.policy.max_cost
+                context.budget.get("max_cost"), policy.max_cost
             )
             context.budget["max_output_tokens"] = strictest_limit(
                 context.budget.get("max_output_tokens"),
-                self.policy.max_output_tokens,
+                policy.max_output_tokens,
             )
+            if policy.max_attempts is not None:
+                context.budget["max_attempts"] = strictest_limit(
+                    context.budget.get("max_attempts"), policy.max_attempts
+                )
+            if context.budget.get("max_attempts") is not None:
+                policy.max_attempts = int(context.budget["max_attempts"])
             if context.budget.get("max_tokens") is None:
                 context.budget.pop("max_tokens", None)
             if context.budget.get("max_cost") is None:
@@ -572,10 +632,21 @@ class Agent:
         deadline_seconds = context.budget.get("deadline_seconds")
         started = context.started_at or time.monotonic()
         if deadline_seconds is not None:
-            context.deadline = started + float(deadline_seconds)
+            deadline = started + float(deadline_seconds)
+            context.deadline = (
+                deadline
+                if context.deadline is None
+                else min(context.deadline, deadline)
+            )
 
     def _apply_resolved_policy(self, context: ExecutionContext, resolved: Any) -> None:
-        policy = _policy_from_resolved(self.policy, resolved)
+        policy = apply_env_allowlist(
+            _policy_from_resolved(context.policy or self.policy, resolved)
+        )
+        if self.allowed_tools is not None:
+            policy.allowed_tools = intersect_tool_sets(
+                policy.allowed_tools, self.allowed_tools
+            )
         context.policy = policy
         self._ensure_resolved_provider(resolved)
         context.budget["max_tokens"] = strictest_limit(
@@ -596,33 +667,44 @@ class Agent:
                 if context.deadline is None
                 else min(context.deadline, deadline)
             )
+        if resolved.max_steps is not None:
+            context.budget["max_steps"] = strictest_limit(
+                context.budget.get("max_steps"), resolved.max_steps
+            )
 
     def _effective_runner(self, runner: Any, context: ExecutionContext) -> Any:
         policy = context.policy
         if not isinstance(policy, RoutingPolicy):
-            return runner
+            policy = apply_env_allowlist(RoutingPolicy())
         if isinstance(runner, Router):
             return Router(
-                runner.providers,
-                _merge_router_policy(runner.policy, policy),
+                list(runner.providers),
+                merge_policies(runner.policy, policy),
                 parent=runner,
             )
         if self.router is not None:
             return Router(
-                getattr(self.router, "providers", [self.provider]),
-                _merge_router_policy(self.router.policy, policy),
+                list(getattr(self.router, "providers", [self.provider])),
+                merge_policies(self.router.policy, policy),
             )
-        if policy.allowed_providers is None and not policy.routes:
+        needs_router = (
+            policy.allowed_providers is not None
+            or policy.allowed_tools is not None
+            or bool(policy.routes)
+            or policy.max_attempts is not None
+        )
+        if not needs_router:
             return runner
         return Router(
             [self.provider],
-            _merge_router_policy(RoutingPolicy(), policy),
+            merge_policies(RoutingPolicy(), policy),
         )
 
-    def _ensure_provider_allowed(self) -> None:
+    def _ensure_provider_allowed(self, policy: RoutingPolicy | None = None) -> None:
         allowed = resolve_allowed_providers(None)
-        if self.policy is not None and self.policy.allowed_providers is not None:
-            policy_allowed = set(self.policy.allowed_providers)
+        effective = policy or self.policy
+        if effective is not None and effective.allowed_providers is not None:
+            policy_allowed = set(effective.allowed_providers)
             allowed = policy_allowed if allowed is None else (allowed & policy_allowed)
         if allowed is None:
             return
@@ -714,6 +796,10 @@ def _run_result(
     status: str,
 ) -> RunResult:
     usage = context.aggregated_usage()
+    if status == "completed" and (
+        context.budget_exhausted or _budget_exceeded(context, usage)
+    ):
+        status = "budget_exhausted"
     resolved = context.resolved
     payload = RunResult(
         result=result,
@@ -793,8 +879,14 @@ def _policy_from_resolved(
     routes = dict(base.routes)
     profile = resolved.profile
     if profile is not None:
-        for name, route in profile.routing.routes.items():
-            routes.setdefault(name, _route_from_mapping(route))
+        profile_routes = {
+            name: _route_from_mapping(route)
+            for name, route in profile.routing.routes.items()
+        }
+        routes = merge_policies(
+            RoutingPolicy(routes=routes),
+            RoutingPolicy(routes=profile_routes),
+        ).routes
     return RoutingPolicy(
         allowed_providers=allowed,
         allowed_tools=tools,
@@ -821,34 +913,33 @@ def _route_from_mapping(route: Any) -> Route:
 
 
 def _merge_router_policy(current: RoutingPolicy, extra: RoutingPolicy) -> RoutingPolicy:
-    allowed = current.allowed_providers
-    if extra.allowed_providers is not None:
-        allowed = (
-            set(extra.allowed_providers)
-            if allowed is None
-            else set(allowed) & set(extra.allowed_providers)
-        )
-    tools = current.allowed_tools
-    if extra.allowed_tools is not None:
-        tools = (
-            set(extra.allowed_tools)
-            if tools is None
-            else set(tools) & set(extra.allowed_tools)
-        )
-    routes = dict(current.routes)
-    routes.update(extra.routes)
-    return RoutingPolicy(
-        allowed_providers=allowed,
-        allowed_tools=tools,
-        routes=routes,
-        max_tokens=strictest_limit(extra.max_tokens, current.max_tokens),
-        max_cost=strictest_limit(extra.max_cost, current.max_cost),
-        max_output_tokens=strictest_limit(
-            extra.max_output_tokens, current.max_output_tokens
-        ),
-        retry=current.retry,
-        max_attempts=strictest_limit(extra.max_attempts, current.max_attempts),
-    )
+    return merge_policies(current, extra)
+
+
+def intersect_tool_sets(
+    current: set[str] | None, extra: list[str] | set[str] | None
+) -> set[str] | None:
+    if extra is None:
+        return copy_allowlist(current)
+    requested = {str(item) for item in extra}
+    if current is None:
+        return requested
+    return set(current) & requested
+
+
+def _active_policy(agent: Agent) -> RoutingPolicy | None:
+    context = current_execution_context()
+    if context is not None and isinstance(context.policy, RoutingPolicy):
+        return context.policy
+    return agent.policy
+
+
+def _effective_max_steps(max_steps: int, budget: dict[str, Any]) -> int:
+    parsed = parse_limit(max_steps, integer=True, label="max_steps")
+    steps = 0 if parsed is None else int(parsed)
+    if budget.get("max_steps") is not None:
+        steps = int(strictest_limit(steps, budget.get("max_steps")))
+    return steps
 
 
 def _candidate_catalog(skills: tuple[SkillSpec, ...]) -> list[dict[str, Any]]:
@@ -983,6 +1074,11 @@ def _budget_exceeded(context: ExecutionContext, usage: dict[str, Any]) -> bool:
     max_tokens = context.budget.get("max_tokens")
     if max_tokens is not None and int(usage.get("total_tokens") or 0) > int(max_tokens):
         return True
+    max_output = context.budget.get("max_output_tokens")
+    if max_output is not None:
+        for step in usage.get("steps") or []:
+            if int(step.get("output_tokens") or 0) > int(max_output):
+                return True
     max_cost = context.budget.get("max_cost")
     if max_cost is None:
         return False

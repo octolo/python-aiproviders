@@ -35,7 +35,7 @@ results = prompt(
 )
 ```
 
-`first=True` retries the next allowed provider only after a recoverable error (missing token, quota, timeout). Programming and input errors are not retried. `AIPROVIDERS_ALLOWED_PROVIDERS` can also set the allowlist; when both are present, the intersection is used.
+`first=True` retries the next allowed provider only after a recoverable error (missing token, quota, timeout). Programming and input errors are not retried. `AIPROVIDERS_ALLOWED_PROVIDERS` can also set the allowlist; when both are present, the intersection is used. The same allowlist applies to `Agent`, an explicit Router, compare, tools under a run, and Django conversations.
 
 ## CLI
 

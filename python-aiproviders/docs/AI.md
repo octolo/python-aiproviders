@@ -220,6 +220,7 @@ Providers must inherit from `AIProviderBase`:
 ```python
 from aiproviders.providers import AIProviderBase
 
+
 class MyProvider(AIProviderBase):
     name = "my_provider"
     display_name = "My Provider"

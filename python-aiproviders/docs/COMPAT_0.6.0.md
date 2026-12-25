@@ -1,8 +1,7 @@
 # Compatibility notes for 0.6.0
 
 These notes cover role and skill execution, plus the later security
-hardening. The package version is still `0.5.0` until a release is
-authorized.
+hardening. The package version is `0.6.0`.
 
 ## Historical calls
 
@@ -69,8 +68,22 @@ returns HTTP 403 before summary or transport. Historical `GET` remains subject
 to conversation ownership.
 
 Optional summary ceilings: `AIPROVIDERS_SUMMARY_MAX_TOKENS` and
-`AIPROVIDERS_SUMMARY_MAX_COST`. When a conversation policy already has a
-ceiling, the summary uses the stricter value.
+`AIPROVIDERS_SUMMARY_MAX_COST`. The summary budget is the minimum of the
+conversation ceiling, those settings, and the remaining turn envelope.
+Several summary passes share that envelope. Post-turn compaction uses the
+remaining turn budget unless `conversation.policy["summary_budget_independent"]`
+is true. An independent summary is reported separately from the user turn.
+
+Conversation ceilings are sent to `prompt()` even when the thread has no
+pinned profile. `pin_profile` intersects provider allowlists and keeps the
+strictest token and cost ceilings. A client still cannot supply policy.
+
+Route `provider` and `model` conflicts are refused. Route `tier` remains a
+preference: the first defined tier is kept.
+
+A hardening that refuses a previously unconstrained call is expected when an
+allowlist, empty tool list, zero ceiling, or environment restriction now
+applies on a path that used to skip it.
 
 See [STABILIZATION.md](STABILIZATION.md) for FIX status and remaining limits.
 

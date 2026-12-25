@@ -94,7 +94,13 @@ def pin_profile(
     if memory.get("min_recent_messages") is not None:
         policy["min_recent_messages"] = memory.get("min_recent_messages")
     if routing.get("allowed_providers") is not None:
-        policy["allowed_providers"] = list(routing.get("allowed_providers") or [])
+        incoming = [str(item) for item in (routing.get("allowed_providers") or [])]
+        existing = policy.get("allowed_providers")
+        if existing is None:
+            policy["allowed_providers"] = incoming
+        else:
+            allowed = {str(item) for item in existing}
+            policy["allowed_providers"] = [name for name in incoming if name in allowed]
     if routing.get("max_tokens") is not None:
         policy["max_tokens"] = strictest_limit(
             policy.get("max_tokens"), routing.get("max_tokens")
@@ -102,6 +108,10 @@ def pin_profile(
     if routing.get("max_cost") is not None:
         policy["max_cost"] = strictest_limit(
             policy.get("max_cost"), routing.get("max_cost")
+        )
+    if routing.get("max_output_tokens") is not None:
+        policy["max_output_tokens"] = strictest_limit(
+            policy.get("max_output_tokens"), routing.get("max_output_tokens")
         )
     conversation.policy = policy
     conversation.save(

@@ -47,7 +47,11 @@ The router applies, in order: allowlist, explicit provider, model availability, 
 
 ## Context and budgets
 
-Each run owns an `ExecutionContext`: state, steps, traces, usages, deadline, and policy. `budget={"max_tokens": N}`, `budget={"max_cost": X}`, and `budget={"deadline_seconds": S}` stop the next step when the limit is reached. The effective ceiling is the minimum of the defined values. Zero is a real ceiling. Unknown cost blocks a strict monetary budget. The rendered prompt, including role and skill instructions, is estimated before transport.
+Each run owns an `ExecutionContext`: state, steps, traces, usages, deadline, reservations, and policy. `budget={"max_tokens": N}`, `budget={"max_cost": X}`, `budget={"max_output_tokens": N}`, and `budget={"deadline_seconds": S}` stop the next step when the limit is reached. The effective ceiling is the minimum of the defined values. Zero is a real ceiling. Unknown cost blocks a strict monetary budget. The rendered prompt, including role and skill instructions, is estimated before transport.
+
+The output cap sent to the transport is the minimum of the declared output ceiling, the model ceiling, the remaining total tokens after the prompt estimate, and the tokens still affordable under a strict cost budget. If that cap cannot be imposed, a strict run is refused before transport. The guarantee is limited to the prepared request and the known local prices. It is not an absolute invoice ceiling. A late response after the deadline is traced and is not reported as `completed`.
+
+`max_attempts` caps Router attempts for one call. `max_steps=0` returns `max_steps` without a selector or planner call. Compare uses one shared envelope: a failed candidate with unknown usage consumes the remaining strict budget.
 
 ## Actions, formats, schemas
 

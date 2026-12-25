@@ -15,9 +15,11 @@ from aiproviders.exceptions import (
     BudgetExceededError,
     InvalidStructuredResponseError,
     NoTokenError,
+    PolicyDeniedError,
     StructuredOutputError,
     StructuredParseError,
 )
+from aiproviders.policy import provider_supports_output_limit
 from aiproviders.pricing import estimate_cost, lookup_price
 from aiproviders.runtime import current_execution_context
 from aiproviders.schema import validate_json_schema
@@ -219,6 +221,8 @@ class StructuredChatMixin:
             capabilities.add("structured_json")
         return frozenset(capabilities)
 
+    supports_output_limit = True
+
     def get_model_spec(self, model_id: str | None = None) -> ModelSpec:
         """Describe one model: tiers, capabilities, window, and optional price."""
         resolved = str(model_id or self.active_model or "")
@@ -390,13 +394,15 @@ class StructuredChatMixin:
             action_name=name,
         )
         self._check_rendered_budget(messages, schema)
+        output_cap = self._budgeted_output_tokens()
         content, usage = self._complete_chat(
             messages,
             json_schema=schema,
             schema_name=schema_name or f"{name.title()}Response",
             model=self.active_model,
-            max_output_tokens=self._budgeted_output_tokens(),
+            max_output_tokens=output_cap,
         )
+        self._note_output_overage(usage, output_cap)
         try:
             return self._parse_content(
                 content,
@@ -431,21 +437,49 @@ class StructuredChatMixin:
                 raise BudgetExceededError("Token budget exceeded")
         from aiproviders.providers import reserve_monetary_budget
 
-        reserve_monetary_budget(self, estimated)
+        reserve_monetary_budget(self, estimated, model_id=self.active_model)
 
     def _budgeted_output_tokens(self) -> int | None:
-        declared = self.max_output_tokens_for(self.active_model)
+        from aiproviders.providers import effective_output_limit
+
         context = current_execution_context()
-        remaining = None
-        if context is not None and context.budget.get("max_tokens") is not None:
-            used = int(context.aggregated_usage().get("total_tokens") or 0)
+        reserved = 0
+        if context is not None:
             reserved = int(getattr(context, "reserved_input_tokens", 0) or 0)
-            remaining = max(0, int(context.budget["max_tokens"]) - used - reserved)
-        if declared is None:
-            return remaining
-        if remaining is None:
-            return declared
-        return min(int(declared), remaining)
+        cap = effective_output_limit(
+            self, context, reserved, model_id=self.active_model
+        )
+        strict = False
+        if context is not None:
+            strict = any(
+                context.budget.get(key) is not None
+                for key in ("max_tokens", "max_cost", "max_output_tokens")
+            )
+        if strict and not provider_supports_output_limit(self):
+            raise PolicyDeniedError(
+                "Provider cannot enforce the required output token limit"
+            )
+        if cap is not None and int(cap) <= 0:
+            raise BudgetExceededError("Token budget exceeded")
+        if context is not None:
+            context.output_cap = None if cap is None else int(cap)
+            if context.reservations:
+                context.reservations[-1]["output_tokens"] = (
+                    0 if cap is None else int(cap)
+                )
+        return None if cap is None else int(cap)
+
+    def _note_output_overage(
+        self, usage: dict[str, Any] | None, output_cap: int | None
+    ) -> None:
+        context = current_execution_context()
+        if context is None or output_cap is None or not usage:
+            return
+        output_tokens = int(
+            usage.get("output_tokens") or usage.get("completion_tokens") or 0
+        )
+        if output_tokens > int(output_cap):
+            context.budget_exhausted = True
 
     def _parse_content(
         self,

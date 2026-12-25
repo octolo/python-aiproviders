@@ -6,6 +6,7 @@ from typing import Any
 
 from aiproviders.helpers import get_ai_provider, get_ai_providers
 from aiproviders.helpers import prompt as prompt_ai
+from aiproviders.policy import strictest_limit
 from aiproviders.summarization import (
     ContextOverflowError,
     ContextPolicy,
@@ -94,17 +95,20 @@ class SummarizationService:
         )
         usage: dict[str, Any] = {}
         passes = 0
+        remaining = conversation_turn_budget(conversation)
         while packed.needs_compaction and passes < policy.max_passes:
-            usage = (
-                self.compact(
-                    conversation,
-                    scope,
-                    backend=backend,
-                    packed=packed,
-                    messages=messages,
-                )
-                or usage
+            if remaining.get("max_tokens") == 0 or remaining.get("max_cost") == 0:
+                break
+            pass_usage = self.compact(
+                conversation,
+                scope,
+                backend=backend,
+                packed=packed,
+                messages=messages,
+                remaining=remaining,
             )
+            usage = add_usage(usage, pass_usage)
+            remaining = remaining_after_usage(remaining, pass_usage)
             conversation.refresh_from_db()
             messages = self.store.load_messages(
                 str(conversation.id),
@@ -135,7 +139,12 @@ class SummarizationService:
         packed=None,
         messages: list[dict[str, Any]] | None = None,
         force: bool = False,
+        remaining: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
+        if remaining and (
+            remaining.get("max_tokens") == 0 or remaining.get("max_cost") == 0
+        ):
+            return None
         prepared = self._prepare_compact(
             conversation,
             scope,
@@ -147,10 +156,32 @@ class SummarizationService:
         if prepared is None:
             return None
         summarized = _summarize_prefix(
-            prepared["history"], prepared["backend"], conversation=conversation
+            prepared["history"],
+            prepared["backend"],
+            conversation=conversation,
+            remaining=remaining,
         )
         if summarized is None:
             return None
+        if not summarized.get("valid", True):
+            record_handle(
+                instruction="conversation_summary",
+                conversation=prepared["history"],
+                provider_name=summarized["provider_name"],
+                model_name=summarized["model_name"],
+                usage=summarized["usage"],
+                response={
+                    "content": summarized.get("rendered") or "",
+                    "raw": summarized.get("payload"),
+                    "kind": "summary",
+                    "traces": summarized.get("traces") or [],
+                    "error": summarized.get("error") or "invalid summary",
+                },
+                conversation_ref=conversation,
+                status="failed",
+                error={"message": summarized.get("error") or "invalid summary"},
+            )
+            return summarized.get("usage")
         return self._store_compacted_summary(conversation, scope, prepared, summarized)
 
     def _prepare_compact(
@@ -335,28 +366,91 @@ def _summary_history(summary, packed, slice_messages) -> list[dict[str, str]]:
     return history
 
 
-def _summary_budget(conversation: Conversation | None) -> dict[str, Any]:
+def conversation_turn_budget(conversation: Conversation | None) -> dict[str, Any]:
     policy = dict(getattr(conversation, "policy", None) or {})
     budget: dict[str, Any] = {}
     if policy.get("max_tokens") is not None:
         budget["max_tokens"] = policy.get("max_tokens")
-    else:
-        summary_tokens = getattr(settings, "AIPROVIDERS_SUMMARY_MAX_TOKENS", None)
-        if summary_tokens is not None:
-            budget["max_tokens"] = summary_tokens
     if policy.get("max_cost") is not None:
         budget["max_cost"] = policy.get("max_cost")
-    else:
-        summary_cost = getattr(settings, "AIPROVIDERS_SUMMARY_MAX_COST", None)
-        if summary_cost is not None:
-            budget["max_cost"] = summary_cost
+    if policy.get("max_output_tokens") is not None:
+        budget["max_output_tokens"] = policy.get("max_output_tokens")
+    if policy.get("deadline_seconds") is not None:
+        budget["deadline_seconds"] = policy.get("deadline_seconds")
     return budget
+
+
+def _summary_budget(
+    conversation: Conversation | None,
+    remaining: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    policy = dict(getattr(conversation, "policy", None) or {})
+    remaining = remaining or {}
+    budget: dict[str, Any] = {}
+    tokens = strictest_limit(
+        policy.get("max_tokens"),
+        getattr(settings, "AIPROVIDERS_SUMMARY_MAX_TOKENS", None),
+        remaining.get("max_tokens"),
+    )
+    cost = strictest_limit(
+        policy.get("max_cost"),
+        getattr(settings, "AIPROVIDERS_SUMMARY_MAX_COST", None),
+        remaining.get("max_cost"),
+    )
+    if tokens is not None:
+        budget["max_tokens"] = tokens
+    if cost is not None:
+        budget["max_cost"] = cost
+    return budget
+
+
+def add_usage(
+    left: dict[str, Any] | None, right: dict[str, Any] | None
+) -> dict[str, Any]:
+    if not right:
+        return dict(left or {})
+    if not left:
+        return dict(right)
+    merged: dict[str, Any] = {
+        "input_tokens": int(left.get("input_tokens") or 0)
+        + int(right.get("input_tokens") or 0),
+        "output_tokens": int(left.get("output_tokens") or 0)
+        + int(right.get("output_tokens") or 0),
+        "total_tokens": int(left.get("total_tokens") or 0)
+        + int(right.get("total_tokens") or 0),
+        "total_cost": None,
+    }
+    left_cost = left.get("total_cost")
+    right_cost = right.get("total_cost")
+    if left_cost is not None and right_cost is not None:
+        merged["total_cost"] = float(left_cost) + float(right_cost)
+    return merged
+
+
+def remaining_after_usage(
+    budget: dict[str, Any] | None, usage: dict[str, Any] | None
+) -> dict[str, Any]:
+    remaining = dict(budget or {})
+    if not remaining or not usage:
+        return remaining
+    if remaining.get("max_tokens") is not None:
+        remaining["max_tokens"] = max(
+            0, int(remaining["max_tokens"]) - int(usage.get("total_tokens") or 0)
+        )
+    if remaining.get("max_cost") is not None:
+        cost = usage.get("total_cost")
+        if cost is None:
+            remaining["max_cost"] = 0
+        else:
+            remaining["max_cost"] = max(0.0, float(remaining["max_cost"]) - float(cost))
+    return remaining
 
 
 def _summary_prompt_kwargs(
     history: list[dict[str, str]],
     backend: str | None,
     conversation: Conversation | None,
+    remaining: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         "intent": "conversation_summary",
@@ -365,7 +459,7 @@ def _summary_prompt_kwargs(
         "conversation": history,
         "first": True,
     }
-    budget = _summary_budget(conversation)
+    budget = _summary_budget(conversation, remaining)
     if budget:
         kwargs["budget"] = budget
     allowed = _summary_allowlist(conversation)
@@ -391,35 +485,40 @@ def _summarize_prefix(
     backend: str | None,
     *,
     conversation: Conversation | None = None,
+    remaining: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     try:
         results = prompt_ai(
             "Write the conversation summary for the provided prefix.",
-            **_summary_prompt_kwargs(history, backend, conversation),
+            **_summary_prompt_kwargs(history, backend, conversation, remaining),
         )
     except Exception:  # noqa: BLE001
         return None
     first = results[0] if results else {}
     payload = _summary_payload(first)
     content, usage = _extract_content_and_usage(payload) if payload else ("", None)
-    try:
-        parsed = parse_summary_payload(
-            payload if isinstance(payload, dict) else content
-        )
-        rendered = render_summary_content(parsed)
-    except Exception:  # noqa: BLE001
-        return None
     traces = list(payload.get("traces") or []) if isinstance(payload, dict) else []
     from django_aiproviders.views.prompt import _traced_model_name
 
-    return {
-        "rendered": rendered,
+    base = {
         "payload": payload,
         "usage": usage,
         "provider_name": str(first.get("name") or backend or ""),
         "model_name": _traced_model_name(first.get("provider"), traces),
         "traces": traces,
+        "valid": True,
     }
+    try:
+        parsed = parse_summary_payload(
+            payload if isinstance(payload, dict) else content
+        )
+        base["rendered"] = render_summary_content(parsed)
+        return base
+    except Exception as exc:  # noqa: BLE001
+        base["valid"] = False
+        base["rendered"] = content
+        base["error"] = str(exc)
+        return base
 
 
 def _attach_summary_id(handle, conversation: Conversation) -> None:
@@ -443,7 +542,7 @@ def _policy_for_backend(
     conversation: Conversation, backend: str | None
 ) -> ContextPolicy:
     policy = policy_from_settings(conversation)
-    window = _model_context_window(backend)
+    window = _model_context_window(backend, conversation=conversation)
     if window is None:
         return policy
     return ContextPolicy(
@@ -459,21 +558,28 @@ def _policy_for_backend(
     )
 
 
-def _model_context_window(backend: str | None) -> int | None:
-    if not backend:
-        return None
-    try:
-        provider = get_ai_provider(attribute_search={"name": backend})
-    except Exception:  # noqa: BLE001
-        return None
-    spec_fn = getattr(provider, "get_model_spec", None)
-    if not callable(spec_fn):
-        return None
-    try:
-        window = spec_fn().context_window
-    except Exception:  # noqa: BLE001
-        return None
-    return int(window) if window else None
+def _model_context_window(
+    backend: str | None, conversation: Conversation | None = None
+) -> int | None:
+    names = [backend] if backend else _allowed_summary_candidates(conversation)
+    windows: list[int] = []
+    for name in names:
+        if not name:
+            continue
+        try:
+            provider = get_ai_provider(attribute_search={"name": name})
+        except Exception:  # noqa: BLE001
+            continue
+        spec_fn = getattr(provider, "get_model_spec", None)
+        if not callable(spec_fn):
+            continue
+        try:
+            window = spec_fn().context_window
+        except Exception:  # noqa: BLE001
+            continue
+        if window:
+            windows.append(int(window))
+    return min(windows) if windows else None
 
 
 def _budget_alert(usage: dict[str, Any] | None) -> str | None:

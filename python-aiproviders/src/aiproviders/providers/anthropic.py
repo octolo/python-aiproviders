@@ -78,7 +78,7 @@ class AnthropicProvider(StructuredChatMixin, AIProviderBase):
         ]
         body: dict[str, Any] = {
             "model": self._resolve_model(model),
-            "max_tokens": max_output_tokens or 4096,
+            "max_tokens": 4096 if max_output_tokens is None else max_output_tokens,
             "temperature": 0.0,
             "messages": chat_messages or [{"role": "user", "content": ""}],
         }

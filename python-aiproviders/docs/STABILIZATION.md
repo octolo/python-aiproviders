@@ -1,8 +1,8 @@
 # Stabilization status
 
-The packages remain at `0.5.0` until a release is authorized. The notes below
-describe the current security and recovery behavior. No paid API is required
-for the automated checks.
+The packages are at `0.6.0`. Publication still requires an authorized tag.
+The notes below describe the current security and recovery behavior. No paid
+API is required for the automated checks.
 
 ## FIX-01 to FIX-10
 
@@ -36,4 +36,28 @@ for the automated checks.
 - Tool timeouts cannot guarantee cancellation of an external effect.
 - Monetary ceilings are local estimates. Unknown cost is stored as unknown, never as zero.
 - Streaming, RAG, and multi-skill composition stay out of scope.
-- A 0.6.0 release still requires an authorized version bump and publication.
+- Publication of `0.6.0` still requires an authorized `v0.6.0` tag.
+
+## Unified execution policy
+
+One effective policy is resolved before selector, planner, tools, compare,
+summary, and transport. `merge_policies` intersects allowlists and keeps the
+strictest defined ceiling. `None` stays unconstrained, an empty allowlist
+denies every candidate, and `0` is a real ceiling.
+
+The same contract covers Agent, an explicit or inherited Router, `prompt()`,
+`provider.prompt()`, CLI, and Django conversation turns. A run copies the
+policy. It does not write a temporary allowlist back onto `Agent.policy`,
+caller collections, or a shared Router.
+
+`max_output_tokens` is sent to adapters that can enforce it. A strict budget
+refuses a transport that cannot impose that ceiling. The monetary reserve uses
+the same output cap that is sent. A response that exceeds the requested cap is
+kept and marked `budget_exhausted`. Local prices do not guarantee the billed
+invoice.
+
+`max_attempts` remains a per-call Router cap. `max_steps=0` performs no
+agentic call. Compare shares one envelope and one deadline. Django applies
+the conversation turn ceiling to pre-summary, the business run, and
+post-summary, unless `summary_budget_independent` is set on the conversation
+policy. Summary Handles do not take ownership of the active turn.

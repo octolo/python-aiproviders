@@ -2,7 +2,7 @@
 
 AIProviders executes business assistants from versioned JSON definitions.
 `Agent.run`, the CLI, and Django storage use the same role, skill, and profile
-contracts. The package version remains `0.5.0` until a release is authorized.
+contracts. The package version is `0.6.0`.
 
 The same JSON documents are the source of truth for the Python package and for
 Django. Definitions never grant extra providers, tools, or data access.

@@ -15,7 +15,14 @@ from aiproviders.exceptions import (
     UnsupportedCapabilityError,
     is_recoverable_fallback_error,
 )
-from aiproviders.policy import required_capabilities
+from aiproviders.policy import (
+    copy_allowlist,
+    env_allowed_providers,
+    intersect_allowlists,
+    parse_limit,
+    required_capabilities,
+    strictest_limit,
+)
 
 _PROVIDER_LOCKS: dict[int, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -39,6 +46,115 @@ class RoutingPolicy:
     max_output_tokens: int | None = None
     retry: bool = False
     max_attempts: int | None = None
+
+
+def copy_policy(policy: RoutingPolicy | None) -> RoutingPolicy | None:
+    if policy is None:
+        return None
+    return RoutingPolicy(
+        allowed_providers=copy_allowlist(policy.allowed_providers),
+        allowed_tools=copy_allowlist(policy.allowed_tools),
+        routes=dict(policy.routes),
+        max_tokens=policy.max_tokens,
+        max_cost=policy.max_cost,
+        max_output_tokens=policy.max_output_tokens,
+        retry=policy.retry,
+        max_attempts=policy.max_attempts,
+    )
+
+
+def validate_routing_policy(policy: RoutingPolicy | None) -> RoutingPolicy | None:
+    """Validate numeric ceilings on a routing policy without mutating the caller."""
+    copied = copy_policy(policy)
+    if copied is None:
+        return None
+    max_tokens = parse_limit(copied.max_tokens, integer=True, label="max_tokens")
+    max_output_tokens = parse_limit(
+        copied.max_output_tokens, integer=True, label="max_output_tokens"
+    )
+    max_attempts = parse_limit(copied.max_attempts, integer=True, label="max_attempts")
+    copied.max_tokens = None if max_tokens is None else int(max_tokens)
+    copied.max_output_tokens = (
+        None if max_output_tokens is None else int(max_output_tokens)
+    )
+    copied.max_cost = parse_limit(copied.max_cost, label="max_cost")
+    copied.max_attempts = None if max_attempts is None else int(max_attempts)
+    return copied
+
+
+def merge_required(left: str | None, right: str | None, label: str) -> str | None:
+    if left and right and left != right:
+        raise ValueError(f"Conflicting required {label}: {left} != {right}")
+    return left or right
+
+
+def merge_route(left: Route, right: Route) -> Route:
+    return Route(
+        tier=left.tier or right.tier,
+        provider=merge_required(left.provider, right.provider, "provider"),
+        model=merge_required(left.model, right.model, "model"),
+        requires=frozenset(left.requires) | frozenset(right.requires),
+    )
+
+
+def merge_routes(
+    left: dict[str, Route] | None, right: dict[str, Route] | None
+) -> dict[str, Route]:
+    merged = dict(left or {})
+    for name, route in dict(right or {}).items():
+        current = merged.get(name)
+        merged[name] = route if current is None else merge_route(current, route)
+    return merged
+
+
+def merge_policies(*policies: RoutingPolicy | None) -> RoutingPolicy:
+    """Intersect allowlists and keep the strictest defined ceilings."""
+    allowed: set[str] | None = None
+    tools: set[str] | None = None
+    routes: dict[str, Route] = {}
+    max_tokens = None
+    max_cost = None
+    max_output_tokens = None
+    max_attempts = None
+    retry = False
+    for policy in policies:
+        if policy is None:
+            continue
+        policy = validate_routing_policy(policy)
+        if policy is None:
+            continue
+        allowed = intersect_allowlists(allowed, policy.allowed_providers)
+        tools = intersect_allowlists(tools, policy.allowed_tools)
+        routes = merge_routes(routes, policy.routes)
+        max_tokens = strictest_limit(max_tokens, policy.max_tokens)
+        max_cost = strictest_limit(max_cost, policy.max_cost)
+        max_output_tokens = strictest_limit(max_output_tokens, policy.max_output_tokens)
+        max_attempts = strictest_limit(max_attempts, policy.max_attempts)
+        retry = retry or bool(policy.retry)
+    return RoutingPolicy(
+        allowed_providers=allowed,
+        allowed_tools=tools,
+        routes=routes,
+        max_tokens=max_tokens,
+        max_cost=max_cost,
+        max_output_tokens=max_output_tokens,
+        retry=retry,
+        max_attempts=max_attempts,
+    )
+
+
+def apply_env_allowlist(policy: RoutingPolicy) -> RoutingPolicy:
+    allowed = intersect_allowlists(policy.allowed_providers, env_allowed_providers())
+    return RoutingPolicy(
+        allowed_providers=allowed,
+        allowed_tools=copy_allowlist(policy.allowed_tools),
+        routes=dict(policy.routes),
+        max_tokens=policy.max_tokens,
+        max_cost=policy.max_cost,
+        max_output_tokens=policy.max_output_tokens,
+        retry=policy.retry,
+        max_attempts=policy.max_attempts,
+    )
 
 
 class Router:
@@ -77,6 +193,8 @@ class Router:
         planned = len(attempts_plan)
         if self.policy.max_attempts is not None:
             planned = min(planned, max(0, int(self.policy.max_attempts)))
+        if planned == 0:
+            raise PolicyDeniedError("No allowed AI provider is available.")
         for index, (provider, config_index) in enumerate(attempts_plan[:planned]):
             self._ensure_deadline()
             try:
@@ -134,7 +252,7 @@ class Router:
 def _provider_matches(
     provider: Any, policy: RoutingPolicy, route: Route, call: dict[str, Any]
 ) -> bool:
-    allowed = policy.allowed_providers
+    allowed = intersect_allowlists(policy.allowed_providers, env_allowed_providers())
     name = str(getattr(provider, "name", "") or "")
     if allowed is not None and name not in allowed:
         return False
@@ -155,7 +273,7 @@ def _provider_matches(
 def _raise_no_candidates(
     policy: RoutingPolicy, route: Route, call: dict[str, Any]
 ) -> None:
-    allowed = policy.allowed_providers
+    allowed = intersect_allowlists(policy.allowed_providers, env_allowed_providers())
     needed = required_capabilities(call) | frozenset(route.requires)
     if allowed is not None and not allowed:
         raise PolicyDeniedError("No allowed AI provider is available.")
@@ -211,6 +329,12 @@ def _run_with_config(
     provider: Any, config_index: int, call: dict[str, Any]
 ) -> dict[str, Any]:
     setter = getattr(provider, "use_config_index", None)
+    from aiproviders.runtime import current_execution_context
+
+    context = current_execution_context()
+    if context is not None and context.deadline is not None:
+        if time.monotonic() > context.deadline:
+            raise ProviderTimeoutError("Run deadline exceeded")
     lock = _provider_lock(provider)
     with lock:
         previous = getattr(provider, "config_index", 1)

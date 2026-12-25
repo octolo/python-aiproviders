@@ -79,7 +79,7 @@ class OpenAICompatMixin(StructuredChatMixin):
             "messages": messages,
             "temperature": 0.0,
         }
-        if max_output_tokens:
+        if max_output_tokens is not None:
             create_kw["max_tokens"] = max_output_tokens
         if json_schema:
             create_kw["response_format"] = self._wrap_schema(json_schema, schema_name)

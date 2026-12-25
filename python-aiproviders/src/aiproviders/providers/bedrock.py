@@ -270,7 +270,7 @@ class BedrockProvider(StructuredChatMixin, AIProviderBase):
             or [{"role": "user", "content": [{"text": ""}]}],
             "inferenceConfig": {
                 "temperature": 0.0,
-                "maxTokens": max_output_tokens or 4096,
+                "maxTokens": 4096 if max_output_tokens is None else max_output_tokens,
             },
         }
         if system:

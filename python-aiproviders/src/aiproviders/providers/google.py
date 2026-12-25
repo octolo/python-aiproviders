@@ -112,7 +112,7 @@ class GoogleProvider(StructuredChatMixin, AIProviderBase):
                 {"role": role, "parts": [{"text": item.get("content", "")}]}
             )
         generation: dict[str, Any] = {"temperature": 0.0}
-        if max_output_tokens:
+        if max_output_tokens is not None:
             generation["maxOutputTokens"] = max_output_tokens
         if json_schema:
             generation["responseMimeType"] = "application/json"

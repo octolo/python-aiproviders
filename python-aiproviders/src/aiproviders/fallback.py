@@ -8,10 +8,12 @@ from typing import Any
 
 from providerkit.helpers import get_providers
 
+from aiproviders.contracts import ExecutionContext, RunRequest
 from aiproviders.exceptions import NoTokenError, is_recoverable_fallback_error
+from aiproviders.policy import parse_limit
 from aiproviders.providers import AIProviderBase
 from aiproviders.routing import Router, RoutingPolicy, _provider_lock
-from aiproviders.runtime import bind_llm_runner
+from aiproviders.runtime import bind_execution_context, bind_llm_runner
 
 _PROMPT_KEYS = (
     "conversation",
@@ -45,6 +47,37 @@ def prompt_compare(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str
     results: list[dict[str, Any]] = []
     prompt_kwargs = _prompt_kwargs(kwargs)
     remaining_budget = dict(prompt_kwargs.get("budget") or {})
+    envelope = ExecutionContext(
+        run_id="compare",
+        request=RunRequest(instruction=instruction),
+        budget=dict(remaining_budget),
+        started_at=time.monotonic(),
+    )
+    deadline_seconds = remaining_budget.get("deadline_seconds")
+    if deadline_seconds is not None:
+        parsed_deadline = parse_limit(deadline_seconds, label="deadline_seconds")
+        started = envelope.started_at or time.monotonic()
+        envelope.started_at = started
+        envelope.deadline = started + float(parsed_deadline or 0)
+    with bind_execution_context(envelope):
+        return _run_compare(
+            instruction,
+            providers,
+            prompt_kwargs,
+            remaining_budget,
+            envelope,
+            results,
+        )
+
+
+def _run_compare(
+    instruction: str,
+    providers: list[AIProviderBase],
+    prompt_kwargs: dict[str, Any],
+    remaining_budget: dict[str, Any],
+    envelope: ExecutionContext,
+    results: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     for provider in providers:
         indexes = (
             provider.get_config_indexes()
@@ -56,6 +89,19 @@ def prompt_compare(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str
         with lock:
             try:
                 for config_index in indexes:
+                    if (
+                        envelope.deadline is not None
+                        and time.monotonic() > envelope.deadline
+                    ):
+                        results.append(
+                            {
+                                "name": getattr(provider, "name", ""),
+                                "provider": provider,
+                                "config_index": config_index,
+                                "error": "Run deadline exceeded",
+                            }
+                        )
+                        continue
                     if hasattr(provider, "use_config_index"):
                         provider.use_config_index(config_index)
                     started = time.time()
@@ -74,8 +120,11 @@ def prompt_compare(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str
                     item["response_time"] = round(time.time() - started, 3)
                     results.append(item)
                     remaining_budget = _remaining_compare_budget(
-                        remaining_budget, item.get("result")
+                        remaining_budget,
+                        item.get("result"),
+                        failed=bool(item.get("error")),
                     )
+                    envelope.budget = dict(remaining_budget)
             finally:
                 if hasattr(provider, "use_config_index"):
                     provider.use_config_index(previous)
@@ -202,12 +251,22 @@ def _provider_from_traces(
     return None
 
 
-def _remaining_compare_budget(budget: dict[str, Any], result: Any) -> dict[str, Any]:
+def _remaining_compare_budget(
+    budget: dict[str, Any], result: Any, *, failed: bool = False
+) -> dict[str, Any]:
     if not budget:
         return budget
     remaining = dict(budget)
     usage = result.get("usage") if isinstance(result, dict) else None
     if not isinstance(usage, dict):
+        if failed and (
+            remaining.get("max_tokens") is not None
+            or remaining.get("max_cost") is not None
+        ):
+            if remaining.get("max_tokens") is not None:
+                remaining["max_tokens"] = 0
+            if remaining.get("max_cost") is not None:
+                remaining["max_cost"] = 0
         return remaining
     if remaining.get("max_tokens") is not None:
         used = int(usage.get("total_tokens") or 0)

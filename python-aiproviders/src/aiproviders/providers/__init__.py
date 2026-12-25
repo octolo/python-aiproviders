@@ -15,11 +15,17 @@ from aiproviders.exceptions import (
     BudgetExceededError,
     NoTokenError,
     PolicyDeniedError,
+    ProviderTimeoutError,
     StructuredOutputError,
     has_usable_llm_response,
     no_token_error_from,
 )
-from aiproviders.pricing import estimate_cost
+from aiproviders.policy import (
+    affordable_output_tokens,
+    env_allowed_providers,
+    strictest_limit,
+)
+from aiproviders.pricing import estimate_cost, lookup_price
 from aiproviders.runtime import current_execution_context, current_llm_runner
 from aiproviders.summarization import estimate_tokens
 from aiproviders.tools import ToolRegistry
@@ -78,45 +84,84 @@ def _estimate_payload_tokens(payload: dict[str, Any]) -> int:
     return sum(estimate_tokens(part) for part in parts)
 
 
-def _model_cost_unknown(provider: Any) -> bool:
-    spec_fn = getattr(provider, "get_model_spec", None)
-    if not callable(spec_fn):
-        return True
-    try:
-        spec = spec_fn()
-    except Exception:  # noqa: BLE001
-        return True
-    return getattr(spec, "price", None) is None
-
-
-def _output_reserve(provider: Any, context: Any) -> int:
-    declared = context.budget.get("max_output_tokens") if context is not None else None
-    getter = getattr(provider, "max_output_tokens_for", None)
-    model = ""
+def _call_model(provider: Any, payload: dict[str, Any] | None = None) -> str:
+    requested = str((payload or {}).get("model") or "").strip()
+    if requested:
+        return requested
     spec_fn = getattr(provider, "get_model_spec", None)
     if callable(spec_fn):
         try:
-            model = str(spec_fn().model_id or "")
+            return str(spec_fn().model_id or "")
         except Exception:  # noqa: BLE001
-            model = str(getattr(provider, "default_model", "") or "")
+            pass
+    return str(getattr(provider, "default_model", "") or "")
+
+
+def _model_price(provider: Any, model_id: str) -> dict[str, Any] | None:
+    spec_fn = getattr(provider, "get_model_spec", None)
+    if callable(spec_fn):
+        try:
+            spec = spec_fn(model_id or None)
+        except Exception:  # noqa: BLE001
+            spec = None
+        price = getattr(spec, "price", None) if spec is not None else None
+        if price is not None:
+            return price
+    return lookup_price(str(getattr(provider, "name", "") or ""), model_id)
+
+
+def _model_cost_unknown(provider: Any, model_id: str = "") -> bool:
+    return _model_price(provider, model_id or _call_model(provider)) is None
+
+
+def effective_output_limit(
+    provider: Any,
+    context: Any,
+    estimated_input: int,
+    *,
+    model_id: str = "",
+) -> int | None:
+    """Return the output ceiling that must be sent with this attempt."""
+    declared = None if context is None else context.budget.get("max_output_tokens")
+    getter = getattr(provider, "max_output_tokens_for", None)
+    model = model_id or _call_model(provider)
     model_limit = getter(model) if callable(getter) else None
-    values = [item for item in (declared, model_limit, 256) if item is not None]
-    return max(0, int(min(values)))
+    remaining_tokens = None
+    if context is not None and context.budget.get("max_tokens") is not None:
+        used = int(context.aggregated_usage().get("total_tokens") or 0)
+        remaining_tokens = max(
+            0, int(context.budget["max_tokens"]) - used - max(0, int(estimated_input))
+        )
+    cost_limit = None
+    if context is not None and context.budget.get("max_cost") is not None:
+        price = _model_price(provider, model)
+        if price is None:
+            raise BudgetExceededError(
+                "Cost is unknown; monetary budget cannot be enforced"
+            )
+        usage = context.aggregated_usage()
+        spent = float(usage["total_cost"] or 0)
+        remaining_cost = float(context.budget["max_cost"]) - spent
+        cost_limit = affordable_output_tokens(remaining_cost, estimated_input, price)
+    return strictest_limit(declared, model_limit, remaining_tokens, cost_limit)
+
+
+def _output_reserve(provider: Any, context: Any, estimated_input: int = 0) -> int:
+    limit = effective_output_limit(
+        provider, context, estimated_input, model_id=_call_model(provider)
+    )
+    if limit is None:
+        return 256
+    return max(0, int(limit))
 
 
 def _estimate_next_cost(
-    provider: Any, estimated_input: int, output_tokens: int
+    provider: Any, estimated_input: int, output_tokens: int, model_id: str = ""
 ) -> float | None:
-    spec_fn = getattr(provider, "get_model_spec", None)
-    if not callable(spec_fn):
-        return None
-    try:
-        spec = spec_fn()
-    except Exception:  # noqa: BLE001
-        return None
+    model = model_id or _call_model(provider)
     estimated = estimate_cost(
         str(getattr(provider, "name", "") or ""),
-        str(getattr(spec, "model_id", "") or ""),
+        model,
         {
             "input_tokens": max(0, int(estimated_input)),
             "output_tokens": max(0, int(output_tokens)),
@@ -128,7 +173,9 @@ def _estimate_next_cost(
     return float(estimated["total_cost"])
 
 
-def reserve_monetary_budget(provider: Any, estimated_input: int) -> None:
+def reserve_monetary_budget(
+    provider: Any, estimated_input: int, *, model_id: str = ""
+) -> None:
     """Refuse a billable call when the next estimated cost cannot fit."""
     context = current_execution_context()
     if context is None:
@@ -141,23 +188,28 @@ def reserve_monetary_budget(provider: Any, estimated_input: int) -> None:
     usage = context.aggregated_usage()
     if usage["steps"] and usage["total_cost"] is None:
         raise BudgetExceededError("Cost is unknown; monetary budget cannot be enforced")
-    if _model_cost_unknown(provider):
+    model = model_id or _call_model(provider)
+    if _model_cost_unknown(provider, model):
         raise BudgetExceededError("Cost is unknown; monetary budget cannot be enforced")
     spent = float(usage["total_cost"] or 0)
     remaining = float(max_cost) - spent
-    output_tokens = _output_reserve(provider, context)
-    estimated = _estimate_next_cost(provider, estimated_input, output_tokens)
+    output_tokens = _output_reserve(provider, context, estimated_input)
+    estimated = _estimate_next_cost(provider, estimated_input, output_tokens, model)
     if estimated is None:
         raise BudgetExceededError("Cost is unknown; monetary budget cannot be enforced")
-    context.estimated_usage.append(
-        {
-            "input_tokens": estimated_input,
-            "output_tokens": output_tokens,
-            "total_cost": estimated,
-            "cost_status": "estimated",
-        }
-    )
-    if remaining <= 0 or estimated > remaining:
+    reservation = {
+        "input_tokens": estimated_input,
+        "output_tokens": output_tokens,
+        "total_cost": estimated,
+        "cost_status": "estimated",
+        "model": model,
+    }
+    if context.reservations:
+        context.reservations[-1] = reservation
+    else:
+        context.reservations.append(reservation)
+    context.estimated_usage.append(reservation)
+    if remaining <= 0 or estimated > remaining or output_tokens <= 0:
         raise BudgetExceededError("Cost budget exceeded")
 
 
@@ -429,10 +481,13 @@ class AIProviderBase(ProviderBase):
 
     def _ensure_policy_allows_call(self, payload: dict[str, Any]) -> None:
         context = current_execution_context()
+        name = str(getattr(self, "name", "") or "")
+        env_allowed = env_allowed_providers()
+        if env_allowed is not None and name not in env_allowed:
+            raise PolicyDeniedError("Provider is not allowed by the current policy")
         if context is None:
             return
         policy = getattr(context, "policy", None)
-        name = str(getattr(self, "name", "") or "")
         allowed = (
             getattr(policy, "allowed_providers", None) if policy is not None else None
         )
@@ -455,7 +510,7 @@ class AIProviderBase(ProviderBase):
         if context is None:
             return
         if context.deadline is not None and time.monotonic() > context.deadline:
-            raise BudgetExceededError("Run deadline exceeded")
+            raise ProviderTimeoutError("Run deadline exceeded")
         usage = context.aggregated_usage()
         estimated = _estimate_payload_tokens(payload or {})
         context.reserved_input_tokens = estimated
@@ -469,7 +524,9 @@ class AIProviderBase(ProviderBase):
         max_cost = context.budget.get("max_cost")
         if max_cost is None:
             return
-        reserve_monetary_budget(self, estimated)
+        reserve_monetary_budget(
+            self, estimated, model_id=_call_model(self, payload or {})
+        )
 
     def run_llm_provider(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Dispatch to provider impl and accumulate usage from each response."""
@@ -518,8 +575,8 @@ class AIProviderBase(ProviderBase):
                 raise wrapped from exc
             raise
         usage = response.get("usage", {}) if isinstance(response, dict) else {}
-        if usage:
-            self._accumulate_usage(usage, intent=intent)
+        self._record_response_usage(intent, usage, context)
+        self._raise_if_deadline_exceeded(context)
         if not has_usable_llm_response(response, intent=str(intent or "")):
             self._record_llm_trace(
                 intent,
@@ -548,6 +605,40 @@ class AIProviderBase(ProviderBase):
                 }
             )
         return response
+
+    def _record_response_usage(
+        self,
+        intent: str,
+        usage: dict[str, Any],
+        context: Any,
+    ) -> None:
+        if usage:
+            self._accumulate_usage(usage, intent=intent)
+            return
+        if context is None:
+            return
+        if (
+            context.budget.get("max_cost") is None
+            and context.budget.get("max_tokens") is None
+        ):
+            return
+        context.unknown_usage = True
+        context.record_usage(
+            {
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "total_cost": None,
+                "cost_status": "unknown",
+            },
+            intent=intent,
+        )
+
+    def _raise_if_deadline_exceeded(self, context: Any) -> None:
+        if context is None or context.deadline is None:
+            return
+        if time.monotonic() > context.deadline:
+            raise ProviderTimeoutError("Run deadline exceeded")
 
     def _record_llm_trace(
         self,
@@ -744,6 +835,9 @@ class AIProviderBase(ProviderBase):
         arguments: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         context = current_execution_context()
+        if context is not None and context.deadline is not None:
+            if time.monotonic() > context.deadline:
+                raise ProviderTimeoutError("Run deadline exceeded")
         if name not in self._available_tool_names():
             raise PolicyDeniedError(f"Tool not allowed: {name}")
         spec = self._tool_registry.get(name)

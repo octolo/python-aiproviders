@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-aiproviders"
-version = "0.5.0"
+version = "0.6.0"
 description = "Django integration for AI provider management. Provides Django models and admin for the aiproviders library."
 readme = "README.md"
 authors = [{ name = "Octolo", email = "dev@octolo.tech" }]
@@ -36,7 +36,7 @@ classifiers = [
 ]
 dependencies = [
     "Django>=4.2",
-    "aiproviders>=0.5.0",
+    "aiproviders>=0.6.0",
     "django-boosted>=0.1.0",
     "django-providerkit>=0.1.0",
     "django-virtualqueryset>=0.1.0",

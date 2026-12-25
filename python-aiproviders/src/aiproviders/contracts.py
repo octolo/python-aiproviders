@@ -139,6 +139,10 @@ class ExecutionContext:
     started_at: float | None = None
     history_through_seq: int | None = None
     estimated_usage: list[dict[str, Any]] = field(default_factory=list)
+    reservations: list[dict[str, Any]] = field(default_factory=list)
+    output_cap: int | None = None
+    budget_exhausted: bool = False
+    unknown_usage: bool = False
 
     def record_usage(self, usage: dict[str, Any] | None, *, intent: str) -> None:
         if not usage:

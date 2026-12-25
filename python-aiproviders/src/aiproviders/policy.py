@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import math
+import os
+from decimal import ROUND_FLOOR, Decimal
 from typing import Any
+
+_ALLOWED_ENV = "AIPROVIDERS_ALLOWED_PROVIDERS"
 
 
 def strictest_limit(*values: Any) -> Any:
@@ -58,3 +62,55 @@ def required_capabilities(payload: dict[str, Any]) -> frozenset[str]:
     if intent in json_intents or output_type == "json" or payload.get("schema"):
         needed.add("structured_json")
     return frozenset(needed)
+
+
+def env_allowed_providers() -> set[str] | None:
+    """Return the environment allowlist. ``None`` is unset; empty denies all."""
+    raw = os.getenv(_ALLOWED_ENV)
+    if raw is None:
+        return None
+    return {part.strip() for part in raw.split(",") if part.strip()}
+
+
+def provider_supports_output_limit(provider: Any) -> bool:
+    """Return whether the adapter can impose a transport output ceiling."""
+    flag = getattr(provider, "supports_output_limit", True)
+    if callable(flag):
+        return bool(flag())
+    return bool(flag)
+
+
+def affordable_output_tokens(
+    remaining_cost: float,
+    input_tokens: int,
+    price: dict[str, Any] | None,
+) -> int | None:
+    """Return the output tokens that still fit in *remaining_cost*.
+
+    ``None`` means the output price does not constrain the request. Zero means
+    the remaining budget cannot fund a useful completion.
+    """
+    if not price:
+        return None
+    currency = str(price.get("currency") or "USD")
+    if currency != "USD":
+        raise ValueError("Unsupported pricing currency")
+    input_rate = Decimal(str(price.get("input_per_million") or 0))
+    output_rate = Decimal(str(price.get("output_per_million") or 0))
+    remaining = Decimal(str(remaining_cost))
+    input_cost = (Decimal(int(input_tokens)) * input_rate) / Decimal(1_000_000)
+    leftover = remaining - input_cost
+    if leftover < 0:
+        return 0
+    if output_rate == 0:
+        return None
+    tokens = (leftover * Decimal(1_000_000) / output_rate).to_integral_value(
+        rounding=ROUND_FLOOR
+    )
+    return max(0, int(tokens))
+
+
+def copy_allowlist(value: Any) -> set[str] | None:
+    if value is None:
+        return None
+    return {str(item) for item in value}

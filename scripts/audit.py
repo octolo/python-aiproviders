@@ -264,8 +264,8 @@ class Audit:
             verify = (
                 "from importlib.metadata import version\n"
                 "import aiproviders, django_aiproviders\n"
-                "assert version('aiproviders') == '0.5.0', version('aiproviders')\n"
-                "assert version('django-aiproviders') == '0.5.0'\n"
+                "assert version('aiproviders') == '0.6.0', version('aiproviders')\n"
+                "assert version('django-aiproviders') == '0.6.0'\n"
                 "print('auditing local wheels', aiproviders.__file__, "
                 "django_aiproviders.__file__)\n"
             )

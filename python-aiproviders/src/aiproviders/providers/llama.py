@@ -378,7 +378,11 @@ class LlamaProvider(StructuredChatMixin, AIProviderBase):
         kwargs: dict[str, Any] = {
             "messages": messages,
             "temperature": 0.0,
-            "max_tokens": max_output_tokens or self._int_option("MAX_TOKENS", 256),
+            "max_tokens": (
+                self._int_option("MAX_TOKENS", 256)
+                if max_output_tokens is None
+                else max_output_tokens
+            ),
             "repeat_penalty": self._float_option("REPEAT_PENALTY", 1.15),
         }
         if json_schema:

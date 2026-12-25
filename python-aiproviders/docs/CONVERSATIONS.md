@@ -66,6 +66,8 @@ The default test suite uses SQLite. Concurrent locking is also covered on Postgr
 
 A conversation created without a profile keeps the legacy planner loop. A profile can be attached later with `PATCH` and `assistant_profile` only while the thread is still unpinned.
 
-The summarizer still runs `conversation_summary` without role or skill instructions. Profile memory and provider limits copied onto the conversation remain in force. The usable window is the minimum of the configured cap and the selected model window when that window is known. An unknown model window keeps the conservative configured cap.
+The summarizer still runs `conversation_summary` without role or skill instructions. Profile memory and provider limits copied onto the conversation remain in force. `pin_profile` intersects allowlists and keeps the strictest ceilings. The usable window is the minimum of the configured cap and the known candidate model windows. An unknown model window keeps the conservative configured cap.
+
+The conversation turn ceiling covers pre-summary passes, the business run, and post-summary compaction. Passes share one remaining envelope. If nothing remains, post-summary is skipped and the original history is kept. An invalid or stale summary still records a Handle with the measured usage. Summary Handles do not replace the active turn Handle.
 
 When `AIPROVIDERS_PROFILE_PERMISSION` is configured, message `POST` rechecks that permission after the conversation is resolved and before Handle reservation, summary, or transport.

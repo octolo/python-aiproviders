@@ -30,7 +30,12 @@ from django_aiproviders.services.assistants import (
     public_definition_error,
     registry_for,
 )
-from django_aiproviders.services.summarization import SummarizationService
+from django_aiproviders.services.summarization import (
+    SummarizationService,
+    add_usage,
+    conversation_turn_budget,
+    remaining_after_usage,
+)
 from django_aiproviders.traces import record_handle
 
 
@@ -211,6 +216,10 @@ class ConversationService:
                 messages=begun["messages"],
                 through_seq=begun["through_seq"],
             )
+            remaining = remaining_after_usage(
+                conversation_turn_budget(locked),
+                pack_meta.get("summary_usage"),
+            )
             results = prompt_ai(
                 content,
                 **_prompt_kwargs(
@@ -222,6 +231,7 @@ class ConversationService:
                     conversation=locked,
                     skill=prompt_skill,
                     skill_input=parsed_input,
+                    budget=remaining,
                 ),
             )
         except DefinitionError as exc:
@@ -404,13 +414,63 @@ class ConversationService:
             "requires_skill_selection",
         }:
             return response
+        return self._compact_after_turn(
+            locked,
+            scope,
+            backend=backend,
+            pack_meta=pack_meta,
+            parsed=parsed,
+            response=response,
+        )
+
+    def _compact_after_turn(
+        self,
+        locked: Conversation,
+        scope: ConversationScope,
+        *,
+        backend: str | None,
+        pack_meta: dict[str, Any],
+        parsed: dict[str, Any],
+        response: dict[str, Any],
+    ) -> dict[str, Any]:
         locked.refresh_from_db()
+        remaining = remaining_after_usage(
+            remaining_after_usage(
+                conversation_turn_budget(locked),
+                pack_meta.get("summary_usage"),
+            ),
+            parsed.get("usage") if isinstance(parsed.get("usage"), dict) else None,
+        )
+        independent = bool(
+            (locked.policy or {}).get("summary_budget_independent")
+            if isinstance(locked.policy, dict)
+            else False
+        )
+        remaining_ok = (
+            remaining.get("max_tokens") != 0 and remaining.get("max_cost") != 0
+        )
         summary_usage = None
         try:
-            summary_usage = self.summarizer.compact(locked, scope, backend=backend)
+            if independent or remaining_ok:
+                summary_usage = self.summarizer.compact(
+                    locked,
+                    scope,
+                    backend=backend,
+                    remaining=None if independent else remaining,
+                )
         except Exception:  # noqa: BLE001
             summary_usage = None
-        response["summary_usage"] = summary_usage or pack_meta.get("summary_usage")
+        pre_usage = pack_meta.get("summary_usage")
+        business_usage = (
+            parsed.get("usage") if isinstance(parsed.get("usage"), dict) else None
+        )
+        response["summary_usage"] = add_usage(pre_usage, summary_usage) or pre_usage
+        response["turn_usage"] = add_usage(
+            add_usage(pre_usage, business_usage),
+            None if independent else summary_usage,
+        )
+        if independent and summary_usage:
+            response["summary_budget"] = "independent"
         response["budget_alert"] = pack_meta.get("budget_alert")
         return response
 
@@ -615,6 +675,7 @@ def _prompt_kwargs(
     conversation: Conversation | None = None,
     skill: str | None = None,
     skill_input: dict[str, Any] | None = None,
+    budget: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         "first": first and not compare,
@@ -645,6 +706,9 @@ def _prompt_kwargs(
             kwargs["skill"] = skill
         if skill_input:
             kwargs["skill_input"] = skill_input
+    turn_budget = dict(budget or conversation_turn_budget(conversation))
+    if turn_budget:
+        kwargs["budget"] = turn_budget
     return kwargs
 
 
@@ -861,6 +925,7 @@ def _run_is_stale(conversation: Conversation) -> bool:
 def _owns_run(conversation: Conversation, run_id: str) -> bool:
     latest = (
         Handle.objects.filter(conversation_ref=conversation)
+        .exclude(instruction="conversation_summary")
         .order_by("-created_at")
         .first()
     )
