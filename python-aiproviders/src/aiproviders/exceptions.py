@@ -88,6 +88,10 @@ class InvalidStructuredResponseError(StructuredOutputError):
     """The JSON output does not match the expected schema."""
 
 
+class PolicyDeniedError(ValueError):
+    """The active policy refused this provider, model, tool, or action."""
+
+
 class UnsupportedCapabilityError(ValueError):
     """No allowed model can satisfy the required capabilities."""
 
@@ -112,7 +116,9 @@ _NON_RECOVERABLE_ERRORS = (
 
 def is_recoverable_fallback_error(exc: BaseException) -> bool:
     """Return whether fallback may try another provider after *exc*."""
-    if isinstance(exc, (BudgetExceededError, UnsupportedCapabilityError)):
+    if isinstance(
+        exc, (BudgetExceededError, UnsupportedCapabilityError, PolicyDeniedError)
+    ):
         return False
     if isinstance(
         exc, (NoTokenError, StructuredOutputError, TimeoutError, ConnectionError)
@@ -138,18 +144,30 @@ def no_token_error_from(
     return NoTokenError(f"{label}: {exc}")
 
 
-def has_usable_llm_response(response: Any) -> bool:
+def has_usable_llm_response(response: Any, *, intent: str = "") -> bool:
     """Return whether an LLM payload contains an actual answer."""
     if not isinstance(response, dict):
         return bool(response)
     if response.get("error"):
         return False
+    if intent == "skill_selector":
+        return _usable_skill_selector_response(response)
     for key, value in response.items():
         if key in _RESPONSE_META_KEYS:
             continue
         if value not in (None, "", [], {}):
             return True
     return False
+
+
+def _usable_skill_selector_response(response: dict[str, Any]) -> bool:
+    if "skill_slug" not in response or "confidence" not in response:
+        return False
+    slug = response.get("skill_slug")
+    version = response.get("skill_version")
+    if slug in (None, "") and version in (None, ""):
+        return True
+    return bool(slug) and version not in (None, "")
 
 
 def _looks_like_no_token(exc: BaseException) -> bool:

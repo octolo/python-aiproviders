@@ -10,7 +10,7 @@ from providerkit.helpers import get_providers
 
 from aiproviders.exceptions import NoTokenError, is_recoverable_fallback_error
 from aiproviders.providers import AIProviderBase
-from aiproviders.routing import Router, RoutingPolicy
+from aiproviders.routing import Router, RoutingPolicy, _provider_lock
 from aiproviders.runtime import bind_llm_runner
 
 _PROMPT_KEYS = (
@@ -44,6 +44,7 @@ def prompt_compare(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str
         raise NoTokenError("No configured AI provider is available.")
     results: list[dict[str, Any]] = []
     prompt_kwargs = _prompt_kwargs(kwargs)
+    remaining_budget = dict(prompt_kwargs.get("budget") or {})
     for provider in providers:
         indexes = (
             provider.get_config_indexes()
@@ -51,25 +52,33 @@ def prompt_compare(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str
             else [1]
         )
         previous = getattr(provider, "config_index", 1)
-        try:
-            for config_index in indexes:
+        lock = _provider_lock(provider)
+        with lock:
+            try:
+                for config_index in indexes:
+                    if hasattr(provider, "use_config_index"):
+                        provider.use_config_index(config_index)
+                    started = time.time()
+                    item: dict[str, Any] = {
+                        "name": getattr(provider, "name", ""),
+                        "provider": provider,
+                        "config_index": config_index,
+                    }
+                    call_kwargs = dict(prompt_kwargs)
+                    if remaining_budget:
+                        call_kwargs["budget"] = dict(remaining_budget)
+                    try:
+                        item["result"] = provider.prompt(instruction, **call_kwargs)
+                    except Exception as exc:  # noqa: BLE001
+                        item["error"] = str(exc)
+                    item["response_time"] = round(time.time() - started, 3)
+                    results.append(item)
+                    remaining_budget = _remaining_compare_budget(
+                        remaining_budget, item.get("result")
+                    )
+            finally:
                 if hasattr(provider, "use_config_index"):
-                    provider.use_config_index(config_index)
-                started = time.time()
-                item: dict[str, Any] = {
-                    "name": getattr(provider, "name", ""),
-                    "provider": provider,
-                    "config_index": config_index,
-                }
-                try:
-                    item["result"] = provider.prompt(instruction, **prompt_kwargs)
-                except Exception as exc:  # noqa: BLE001
-                    item["error"] = str(exc)
-                item["response_time"] = round(time.time() - started, 3)
-                results.append(item)
-        finally:
-            if hasattr(provider, "use_config_index"):
-                provider.use_config_index(previous)
+                    provider.use_config_index(previous)
     return results
 
 
@@ -101,7 +110,7 @@ def prompt_first(instruction: str, *args: Any, **kwargs: Any) -> list[dict[str, 
                 "response_time": round(time.time() - started, 3),
             }
         ]
-    last = runner.last_provider or host
+    last = _provider_from_traces(result, providers) or runner.last_provider or host
     last._usage = result.get("usage") or last._usage
     return [
         {
@@ -174,6 +183,42 @@ def _ready_providers(
 
 def _prompt_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
     return {key: kwargs[key] for key in _PROMPT_KEYS if key in kwargs}
+
+
+def _provider_from_traces(
+    result: dict[str, Any], providers: list[AIProviderBase]
+) -> AIProviderBase | None:
+    traces = result.get("traces") if isinstance(result, dict) else None
+    if not isinstance(traces, list):
+        return None
+    by_name = {str(getattr(item, "name", "") or ""): item for item in providers}
+    for event in reversed(traces):
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "llm" and event.get("status") == "ok":
+            found = by_name.get(str(event.get("provider") or ""))
+            if found is not None:
+                return found
+    return None
+
+
+def _remaining_compare_budget(budget: dict[str, Any], result: Any) -> dict[str, Any]:
+    if not budget:
+        return budget
+    remaining = dict(budget)
+    usage = result.get("usage") if isinstance(result, dict) else None
+    if not isinstance(usage, dict):
+        return remaining
+    if remaining.get("max_tokens") is not None:
+        used = int(usage.get("total_tokens") or 0)
+        remaining["max_tokens"] = max(0, int(remaining["max_tokens"]) - used)
+    if remaining.get("max_cost") is not None:
+        cost = usage.get("total_cost")
+        if cost is None:
+            remaining["max_cost"] = 0
+        else:
+            remaining["max_cost"] = max(0.0, float(remaining["max_cost"]) - float(cost))
+    return remaining
 
 
 def _reset_usage(provider: AIProviderBase) -> None:

@@ -14,10 +14,12 @@ from providerkit.providers.base import ProviderBase
 from aiproviders.exceptions import (
     BudgetExceededError,
     NoTokenError,
+    PolicyDeniedError,
     StructuredOutputError,
     has_usable_llm_response,
     no_token_error_from,
 )
+from aiproviders.pricing import estimate_cost
 from aiproviders.runtime import current_execution_context, current_llm_runner
 from aiproviders.summarization import estimate_tokens
 from aiproviders.tools import ToolRegistry
@@ -58,9 +60,21 @@ def _estimate_payload_tokens(payload: dict[str, Any]) -> int:
                 parts.append(str(item.get("content") or ""))
             else:
                 parts.append(str(item))
-    context = payload.get("context")
-    if context:
-        parts.append(str(context))
+    for key in (
+        "context",
+        "skill_catalog",
+        "formats",
+        "formats_descriptions",
+        "intents",
+        "schema",
+        "labels",
+        "system",
+        "role",
+        "skill",
+    ):
+        value = payload.get(key)
+        if value:
+            parts.append(str(value))
     return sum(estimate_tokens(part) for part in parts)
 
 
@@ -73,6 +87,78 @@ def _model_cost_unknown(provider: Any) -> bool:
     except Exception:  # noqa: BLE001
         return True
     return getattr(spec, "price", None) is None
+
+
+def _output_reserve(provider: Any, context: Any) -> int:
+    declared = context.budget.get("max_output_tokens") if context is not None else None
+    getter = getattr(provider, "max_output_tokens_for", None)
+    model = ""
+    spec_fn = getattr(provider, "get_model_spec", None)
+    if callable(spec_fn):
+        try:
+            model = str(spec_fn().model_id or "")
+        except Exception:  # noqa: BLE001
+            model = str(getattr(provider, "default_model", "") or "")
+    model_limit = getter(model) if callable(getter) else None
+    values = [item for item in (declared, model_limit, 256) if item is not None]
+    return max(0, int(min(values)))
+
+
+def _estimate_next_cost(
+    provider: Any, estimated_input: int, output_tokens: int
+) -> float | None:
+    spec_fn = getattr(provider, "get_model_spec", None)
+    if not callable(spec_fn):
+        return None
+    try:
+        spec = spec_fn()
+    except Exception:  # noqa: BLE001
+        return None
+    estimated = estimate_cost(
+        str(getattr(provider, "name", "") or ""),
+        str(getattr(spec, "model_id", "") or ""),
+        {
+            "input_tokens": max(0, int(estimated_input)),
+            "output_tokens": max(0, int(output_tokens)),
+            "total_cost": None,
+        },
+    )
+    if not estimated or estimated.get("total_cost") is None:
+        return None
+    return float(estimated["total_cost"])
+
+
+def reserve_monetary_budget(provider: Any, estimated_input: int) -> None:
+    """Refuse a billable call when the next estimated cost cannot fit."""
+    context = current_execution_context()
+    if context is None:
+        return
+    max_cost = context.budget.get("max_cost")
+    if max_cost is None:
+        return
+    if float(max_cost) <= 0:
+        raise BudgetExceededError("Cost budget exceeded")
+    usage = context.aggregated_usage()
+    if usage["steps"] and usage["total_cost"] is None:
+        raise BudgetExceededError("Cost is unknown; monetary budget cannot be enforced")
+    if _model_cost_unknown(provider):
+        raise BudgetExceededError("Cost is unknown; monetary budget cannot be enforced")
+    spent = float(usage["total_cost"] or 0)
+    remaining = float(max_cost) - spent
+    output_tokens = _output_reserve(provider, context)
+    estimated = _estimate_next_cost(provider, estimated_input, output_tokens)
+    if estimated is None:
+        raise BudgetExceededError("Cost is unknown; monetary budget cannot be enforced")
+    context.estimated_usage.append(
+        {
+            "input_tokens": estimated_input,
+            "output_tokens": output_tokens,
+            "total_cost": estimated,
+            "cost_status": "estimated",
+        }
+    )
+    if remaining <= 0 or estimated > remaining:
+        raise BudgetExceededError("Cost budget exceeded")
 
 
 def _merge_cost(current: float | None, addition: float | None) -> float | None:
@@ -341,41 +427,56 @@ class AIProviderBase(ProviderBase):
             }
         )
 
+    def _ensure_policy_allows_call(self, payload: dict[str, Any]) -> None:
+        context = current_execution_context()
+        if context is None:
+            return
+        policy = getattr(context, "policy", None)
+        name = str(getattr(self, "name", "") or "")
+        allowed = (
+            getattr(policy, "allowed_providers", None) if policy is not None else None
+        )
+        if allowed is not None and name not in allowed:
+            raise PolicyDeniedError("Provider is not allowed by the current policy")
+        requested_model = str(payload.get("model") or "")
+        routes = getattr(policy, "routes", None) if policy is not None else None
+        intent = str(payload.get("type") or "")
+        if isinstance(routes, dict) and intent in routes:
+            route = routes[intent]
+            route_provider = getattr(route, "provider", None)
+            route_model = getattr(route, "model", None)
+            if route_provider and route_provider != name:
+                raise PolicyDeniedError("Provider is not allowed by the current route")
+            if route_model and requested_model and requested_model != route_model:
+                raise PolicyDeniedError("Model is not allowed by the current route")
+
     def _check_budget(self, payload: dict[str, Any] | None = None) -> None:
         context = current_execution_context()
         if context is None:
             return
+        if context.deadline is not None and time.monotonic() > context.deadline:
+            raise BudgetExceededError("Run deadline exceeded")
         usage = context.aggregated_usage()
+        estimated = _estimate_payload_tokens(payload or {})
+        context.reserved_input_tokens = estimated
         max_tokens = context.budget.get("max_tokens")
         if max_tokens is not None:
-            estimated = _estimate_payload_tokens(payload or {})
-            context.reserved_input_tokens = estimated
+            if int(max_tokens) <= 0:
+                raise BudgetExceededError("Token budget exceeded")
             remaining = int(max_tokens) - int(usage["total_tokens"])
             if remaining <= 0 or remaining <= estimated:
                 raise BudgetExceededError("Token budget exceeded")
         max_cost = context.budget.get("max_cost")
         if max_cost is None:
             return
-        if float(max_cost) <= 0:
-            raise BudgetExceededError("Cost budget exceeded")
-        if usage["steps"] and usage["total_cost"] is None:
-            raise BudgetExceededError(
-                "Cost is unknown; monetary budget cannot be enforced"
-            )
-        if not usage["steps"] and _model_cost_unknown(self):
-            raise BudgetExceededError(
-                "Cost is unknown; monetary budget cannot be enforced"
-            )
-        if usage["total_cost"] is not None and float(usage["total_cost"]) >= float(
-            max_cost
-        ):
-            raise BudgetExceededError("Cost budget exceeded")
+        reserve_monetary_budget(self, estimated)
 
     def run_llm_provider(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Dispatch to provider impl and accumulate usage from each response."""
         intent = payload.get("type", "request")
         payload_copy = {**payload}
         context = current_execution_context()
+        self._ensure_policy_allows_call(payload)
         self._check_budget(payload)
         started = time.monotonic()
         try:
@@ -416,19 +517,21 @@ class AIProviderBase(ProviderBase):
             if wrapped is not None:
                 raise wrapped from exc
             raise
-        if not has_usable_llm_response(response):
+        usage = response.get("usage", {}) if isinstance(response, dict) else {}
+        if usage:
+            self._accumulate_usage(usage, intent=intent)
+        if not has_usable_llm_response(response, intent=str(intent or "")):
             self._record_llm_trace(
                 intent,
                 payload,
                 status="error",
+                usage=usage,
                 error="returned no tokens",
                 duration_ms=_elapsed_ms(started),
             )
             raise NoTokenError(
                 f"Provider {getattr(self, 'name', '')} returned no tokens"
             )
-        usage = response.get("usage", {}) if isinstance(response, dict) else {}
-        self._accumulate_usage(usage, intent=intent)
         self._record_llm_trace(
             intent,
             payload,
@@ -505,7 +608,7 @@ class AIProviderBase(ProviderBase):
             "conversation": conversation,
             "context": context,
             "intents": [*self._planner_intents(), *self._available_tool_names()],
-            "formats": self.available_formats,
+            "formats": self.available_formats_for_plan(),
             "formats_descriptions": self.get_formats_descriptions(),
         }
         if tier:
@@ -515,7 +618,12 @@ class AIProviderBase(ProviderBase):
         result = self._call_llm(payload)
         intent, output_type, confidence = self._validated_plan(result)
         if confidence < self.CONFIDENCE_THRESHOLD:
-            return {"intent": "chat", "format": "json", "confidence": confidence}
+            fallback_format = self.available_formats_for_plan()[0]
+            return {
+                "intent": "chat",
+                "format": fallback_format,
+                "confidence": confidence,
+            }
         return {
             "intent": intent,
             "format": output_type,
@@ -558,8 +666,13 @@ class AIProviderBase(ProviderBase):
         output_type = output_type or "json"
         if intent in self.tools:
             if intent not in self._available_tool_names():
-                raise ValueError(f"Tool not allowed: {intent}")
-            return self.run_tool(intent, instruction)
+                raise PolicyDeniedError(f"Tool not allowed: {intent}")
+            arguments = None
+            if isinstance(context, dict):
+                raw_args = context.get("tool_arguments")
+                if isinstance(raw_args, dict):
+                    arguments = raw_args
+            return self.run_tool(intent, instruction, arguments=arguments)
         payload = {
             "type": intent,
             "instruction": instruction,
@@ -586,6 +699,15 @@ class AIProviderBase(ProviderBase):
         if allowed is None:
             return list(self.available_intents)
         return [name for name in self.available_intents if name in allowed]
+
+    def available_formats_for_plan(self) -> list[str]:
+        context = current_execution_context()
+        skill = (
+            getattr(context, "selected_skill", None) if context is not None else None
+        )
+        if skill is not None and getattr(skill, "mode", "") == "instructions":
+            return [skill.output_type]
+        return list(self.available_formats)
 
     def _available_tool_names(self) -> list[str]:
         context = current_execution_context()
@@ -622,6 +744,8 @@ class AIProviderBase(ProviderBase):
         arguments: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         context = current_execution_context()
+        if name not in self._available_tool_names():
+            raise PolicyDeniedError(f"Tool not allowed: {name}")
         spec = self._tool_registry.get(name)
         call_key = (name, instruction)
         if (
@@ -631,6 +755,16 @@ class AIProviderBase(ProviderBase):
             and call_key in context.tool_calls
         ):
             raise ValueError(f"Refusing to retry non-idempotent tool: {name}")
+        if context is not None and spec.side_effects and not spec.idempotent:
+            context.tool_calls.add(call_key)
+            context.record_trace(
+                {
+                    "type": "tool",
+                    "intent": name,
+                    "status": "started",
+                    "side_effects": True,
+                }
+            )
         result = self._tool_registry.run(name, instruction, arguments=arguments)
         if context is not None:
             context.tool_calls.add(call_key)

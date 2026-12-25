@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiproviders.contracts import LLMRequest, LLMResponse, ModelSpec
 from aiproviders.exceptions import (
+    BudgetExceededError,
     InvalidStructuredResponseError,
     NoTokenError,
     StructuredOutputError,
@@ -20,6 +21,7 @@ from aiproviders.exceptions import (
 from aiproviders.pricing import estimate_cost, lookup_price
 from aiproviders.runtime import current_execution_context
 from aiproviders.schema import validate_json_schema
+from aiproviders.summarization import estimate_tokens
 
 _PLACEHOLDER = re.compile(r"\{\{([A-Za-z0-9_]+)\}\}")
 MODEL_TIERS = ("light", "balanced", "heavy")
@@ -387,6 +389,7 @@ class StructuredChatMixin:
             self._render_messages(format_data, kwargs),
             action_name=name,
         )
+        self._check_rendered_budget(messages, schema)
         content, usage = self._complete_chat(
             messages,
             json_schema=schema,
@@ -405,6 +408,30 @@ class StructuredChatMixin:
             if usage and not getattr(exc, "usage", None):
                 exc.usage = usage
             raise
+
+    def _check_rendered_budget(
+        self,
+        messages: list[dict[str, str]],
+        schema: dict[str, Any] | None,
+    ) -> None:
+        context = current_execution_context()
+        if context is None:
+            return
+        estimated = sum(estimate_tokens(item.get("content") or "") for item in messages)
+        if schema:
+            estimated += estimate_tokens(str(schema))
+        estimated += 16
+        context.reserved_input_tokens = estimated
+        max_tokens = context.budget.get("max_tokens")
+        if max_tokens is not None:
+            remaining = int(max_tokens) - int(
+                context.aggregated_usage().get("total_tokens") or 0
+            )
+            if remaining <= 0 or remaining <= estimated:
+                raise BudgetExceededError("Token budget exceeded")
+        from aiproviders.providers import reserve_monetary_budget
+
+        reserve_monetary_budget(self, estimated)
 
     def _budgeted_output_tokens(self) -> int | None:
         declared = self.max_output_tokens_for(self.active_model)

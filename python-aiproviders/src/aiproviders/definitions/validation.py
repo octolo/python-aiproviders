@@ -83,6 +83,8 @@ def parse_skill(document: Mapping[str, Any]) -> SkillSpec:
     output_schema = _validated_nested_schema(
         payload.get("output_schema"), "output_schema"
     )
+    if output_schema is not None and str(payload["output_type"]) != "json":
+        raise DefinitionValidationError("output_schema requires output_type json")
     return SkillSpec(
         schema_version=int(payload["schema_version"]),
         slug=str(payload["slug"]),
