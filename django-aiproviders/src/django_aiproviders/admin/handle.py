@@ -46,6 +46,7 @@ class HandleAdmin(admin.ModelAdmin):
         "input_tokens",
         "output_tokens",
         "total_tokens_display",
+        "known_cost",
         "created_at",
     ]
     list_filter = ["provider", "model_name", "created_at"]
@@ -121,3 +122,15 @@ class HandleAdmin(admin.ModelAdmin):
     def total_tokens_display(self, obj):
         """Total tokens for list display."""
         return obj.total_tokens
+
+    @admin.display(description=_("Cost"))
+    def known_cost(self, obj):
+        usage = {}
+        if isinstance(obj.response, dict):
+            raw = obj.response.get("raw")
+            if isinstance(raw, dict) and isinstance(raw.get("usage"), dict):
+                usage = raw["usage"]
+        cost = usage.get("total_cost")
+        if cost is None:
+            return "unknown"
+        return cost

@@ -6,8 +6,9 @@ import builtins
 import uuid
 from typing import Any
 
+from aiproviders.definitions.canonical import content_digest
 from aiproviders.definitions.exceptions import DefinitionError, PolicyResolutionError
-from aiproviders.exceptions import NoTokenError
+from aiproviders.exceptions import NoTokenError, PolicyDeniedError
 from aiproviders.helpers import prompt as prompt_ai
 from aiproviders.memory import ConversationAccessError
 from django.conf import settings
@@ -121,23 +122,28 @@ class ConversationService:
         self, conversation_id: str, scope: ConversationScope, *, title: str
     ) -> Conversation:
         conversation = self.store.get_conversation(conversation_id, scope)
+        _ensure_conversation_idle(conversation)
         conversation.title = title
         conversation.save(update_fields=["title", "updated_at"])
         return conversation
 
     def archive(self, conversation_id: str, scope: ConversationScope) -> Conversation:
         conversation = self.store.get_conversation(conversation_id, scope)
+        _ensure_conversation_idle(conversation)
         conversation.status = "archived"
         conversation.save(update_fields=["status", "updated_at"])
         return conversation
 
     def delete(self, conversation_id: str, scope: ConversationScope) -> None:
         conversation = self.store.get_conversation(conversation_id, scope)
+        _ensure_conversation_idle(conversation)
         conversation.delete()
 
     def hide_message(
         self, conversation_id: str, sequence: int, scope: ConversationScope
     ) -> None:
+        conversation = self.store.get_conversation(conversation_id, scope)
+        _ensure_conversation_idle(conversation)
         self.store.hide_message(conversation_id, sequence, scope=scope)
 
     def send_message(
@@ -155,13 +161,21 @@ class ConversationService:
         skill_input: Any = None,
     ) -> dict[str, Any]:
         conversation = self.store.get_conversation(conversation_id, scope)
-        _enforce_message_quota(conversation)
         request_skill = parse_skill_request(skill)
         parsed_input = parse_skill_input(skill_input)
         if not conversation.profile_slug and (request_skill or parsed_input):
             raise ConversationAccessError(
                 "This conversation has no pinned assistant profile"
             )
+        fingerprint = _request_fingerprint(
+            content=content,
+            backend=backend,
+            first=first,
+            compare=compare,
+            context=context,
+            skill=request_skill,
+            skill_input=parsed_input,
+        )
         begun = self._begin_turn(
             conversation,
             scope,
@@ -169,6 +183,11 @@ class ConversationService:
             request_id=request_id,
             request_skill=request_skill,
             skill_input=parsed_input,
+            fingerprint=fingerprint,
+            backend=backend,
+            first=first,
+            compare=compare,
+            context=context,
         )
         if begun.get("replay") is not None:
             return begun["replay"]
@@ -190,6 +209,7 @@ class ConversationService:
                 instruction=content,
                 backend=backend,
                 messages=begun["messages"],
+                through_seq=begun["through_seq"],
             )
             results = prompt_ai(
                 content,
@@ -208,29 +228,33 @@ class ConversationService:
             message = public_definition_error(exc)
             self._fail_run(locked, user_message, request_id, run_id, message)
             raise ConversationAccessError(message) from exc
-        except (NoTokenError, PolicyResolutionError) as exc:
+        except (NoTokenError, PolicyResolutionError, PolicyDeniedError) as exc:
             message = str(exc)
             self._fail_run(locked, user_message, request_id, run_id, message)
             raise ConversationAccessError(message) from exc
         except Exception as exc:
             self._fail_run(locked, user_message, request_id, run_id, str(exc))
             raise
-        return self._finish_turn(
-            locked,
-            user_message,
-            scope,
-            content=content,
-            request_id=request_id,
-            run_id=run_id,
-            backend=backend,
-            context=context,
-            prompt_history=prompt_history,
-            pack_meta=pack_meta,
-            results=results,
-            compare=compare,
-            request_skill=request_skill,
-            skill_input=parsed_input,
-        )
+        try:
+            return self._finish_turn(
+                locked,
+                user_message,
+                scope,
+                content=content,
+                request_id=request_id,
+                run_id=run_id,
+                backend=backend,
+                context=context,
+                prompt_history=prompt_history,
+                pack_meta=pack_meta,
+                results=results,
+                compare=compare,
+                request_skill=request_skill,
+                skill_input=parsed_input,
+            )
+        except Exception as exc:
+            self._fail_run(locked, user_message, request_id, run_id, str(exc))
+            raise
 
     def _begin_turn(
         self,
@@ -241,6 +265,11 @@ class ConversationService:
         request_id: str,
         request_skill: str | None = None,
         skill_input: dict[str, Any] | None = None,
+        fingerprint: str = "",
+        backend: str | None = None,
+        first: bool = True,
+        compare: bool = False,
+        context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with transaction.atomic():
             locked = (
@@ -258,9 +287,11 @@ class ConversationService:
                 content=content,
                 request_skill=request_skill,
                 skill_input=skill_input,
+                fingerprint=fingerprint,
             )
             if replay is not None:
                 return {"replay": replay}
+            _enforce_message_quota(locked)
             if locked.status == "archived":
                 raise ConversationAccessError("Conversation is archived")
             if locked.status == "running" and not _run_is_stale(locked):
@@ -272,6 +303,7 @@ class ConversationService:
                     status="failed"
                 )
             snapshot = self.store.load_messages(str(locked.id), scope=scope)
+            through_seq = int(snapshot[-1]["sequence"]) if snapshot else 0
             user_message = self.store.append_message(
                 str(locked.id),
                 {"role": "user", "content": content},
@@ -289,18 +321,24 @@ class ConversationService:
                 triggering_message=user_message,
                 run_id=run_id,
                 request_id=request_id or "",
+                request_fingerprint=fingerprint,
                 status="running",
                 model_name="pending",
                 assistant_profile=locked.assistant_profile,
                 definition_refs={
                     "request_skill": request_skill,
                     "skill_input": skill_input or {},
+                    "backend": backend,
+                    "first": first,
+                    "compare": compare,
+                    "context": context or {},
                 },
             )
         return {
             "conversation": locked,
             "message": user_message,
             "messages": snapshot,
+            "through_seq": through_seq,
             "run_id": run_id,
             "replay": None,
         }
@@ -507,6 +545,7 @@ def _existing_turn(
     content: str = "",
     request_skill: str | None = None,
     skill_input: dict[str, Any] | None = None,
+    fingerprint: str = "",
 ) -> dict[str, Any] | None:
     if not request_id:
         return None
@@ -517,6 +556,13 @@ def _existing_turn(
         return None
     if existing.status == "running":
         raise ConversationConflict("A run is already active on this conversation")
+    stored = str(existing.request_fingerprint or "")
+    if stored:
+        if stored != fingerprint:
+            raise ConversationConflict(
+                "request_id was already used with a different payload"
+            )
+        return _replay(existing)
     refs = (
         existing.definition_refs if isinstance(existing.definition_refs, dict) else {}
     )
@@ -529,6 +575,34 @@ def _existing_turn(
             "request_id was already used with a different payload"
         )
     return _replay(existing)
+
+
+def _request_fingerprint(
+    *,
+    content: str,
+    backend: str | None,
+    first: bool,
+    compare: bool,
+    context: dict[str, Any] | None,
+    skill: str | None,
+    skill_input: dict[str, Any] | None,
+) -> str:
+    return content_digest(
+        {
+            "content": content,
+            "backend": backend,
+            "first": first,
+            "compare": compare,
+            "context": context or {},
+            "skill": skill,
+            "skill_input": skill_input or {},
+        }
+    )
+
+
+def _ensure_conversation_idle(conversation: Conversation) -> None:
+    if conversation.status == "running":
+        raise ConversationConflict("A run is already active on this conversation")
 
 
 def _prompt_kwargs(

@@ -79,11 +79,15 @@ class SummarizationService:
         instruction: str,
         backend: str | None = None,
         messages: list[dict[str, Any]] | None = None,
+        through_seq: int | None = None,
     ) -> tuple[list[dict[str, str]], dict[str, Any]]:
-        policy = policy_from_settings(conversation)
-        messages = messages or self.store.load_messages(
-            str(conversation.id), scope=scope
-        )
+        policy = _policy_for_backend(conversation, backend)
+        if messages is None:
+            messages = self.store.load_messages(
+                str(conversation.id),
+                through_seq=through_seq,
+                scope=scope,
+            )
         summary = self.store.latest_summary(str(conversation.id), scope=scope)
         packed = pack_context(
             messages, instruction=instruction, summary=summary, policy=policy
@@ -102,7 +106,11 @@ class SummarizationService:
                 or usage
             )
             conversation.refresh_from_db()
-            messages = self.store.load_messages(str(conversation.id), scope=scope)
+            messages = self.store.load_messages(
+                str(conversation.id),
+                through_seq=through_seq,
+                scope=scope,
+            )
             summary = self.store.latest_summary(str(conversation.id), scope=scope)
             packed = pack_context(
                 messages, instruction=instruction, summary=summary, policy=policy
@@ -155,13 +163,12 @@ class SummarizationService:
         messages: list[dict[str, Any]] | None,
         force: bool = False,
     ) -> dict[str, Any] | None:
-        policy = policy_from_settings(conversation)
         backend = _select_summary_backend(backend, conversation=conversation)
+        policy = _policy_for_backend(conversation, backend)
         if not policy.enabled or not backend:
             return None
-        messages = messages or self.store.load_messages(
-            str(conversation.id), scope=scope
-        )
+        if messages is None:
+            messages = self.store.load_messages(str(conversation.id), scope=scope)
         summary = self.store.latest_summary(str(conversation.id), scope=scope)
         packed = packed or pack_context(
             messages,
@@ -328,12 +335,29 @@ def _summary_history(summary, packed, slice_messages) -> list[dict[str, str]]:
     return history
 
 
-def _summarize_prefix(
+def _summary_budget(conversation: Conversation | None) -> dict[str, Any]:
+    policy = dict(getattr(conversation, "policy", None) or {})
+    budget: dict[str, Any] = {}
+    if policy.get("max_tokens") is not None:
+        budget["max_tokens"] = policy.get("max_tokens")
+    else:
+        summary_tokens = getattr(settings, "AIPROVIDERS_SUMMARY_MAX_TOKENS", None)
+        if summary_tokens is not None:
+            budget["max_tokens"] = summary_tokens
+    if policy.get("max_cost") is not None:
+        budget["max_cost"] = policy.get("max_cost")
+    else:
+        summary_cost = getattr(settings, "AIPROVIDERS_SUMMARY_MAX_COST", None)
+        if summary_cost is not None:
+            budget["max_cost"] = summary_cost
+    return budget
+
+
+def _summary_prompt_kwargs(
     history: list[dict[str, str]],
     backend: str | None,
-    *,
-    conversation: Conversation | None = None,
-) -> dict[str, Any] | None:
+    conversation: Conversation | None,
+) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         "intent": "conversation_summary",
         "tier": "light",
@@ -341,25 +365,42 @@ def _summarize_prefix(
         "conversation": history,
         "first": True,
     }
+    budget = _summary_budget(conversation)
+    if budget:
+        kwargs["budget"] = budget
     allowed = _summary_allowlist(conversation)
     if allowed is not None:
         kwargs["allowed_providers"] = sorted(allowed)
     if backend:
         kwargs["attribute_search"] = {"name": backend}
-    try:
-        results = prompt_ai(
-            "Write the conversation summary for the provided prefix.",
-            **kwargs,
-        )
-    except Exception:  # noqa: BLE001
-        return None
-    first = results[0] if results else {}
+    return kwargs
+
+
+def _summary_payload(first: dict[str, Any]) -> Any:
     payload = first.get("result")
     if payload is None and first.get("provider") is not None:
         try:
             payload = first["provider"].response("prompt", output_format="json")
         except Exception:  # noqa: BLE001
             payload = None
+    return payload
+
+
+def _summarize_prefix(
+    history: list[dict[str, str]],
+    backend: str | None,
+    *,
+    conversation: Conversation | None = None,
+) -> dict[str, Any] | None:
+    try:
+        results = prompt_ai(
+            "Write the conversation summary for the provided prefix.",
+            **_summary_prompt_kwargs(history, backend, conversation),
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    first = results[0] if results else {}
+    payload = _summary_payload(first)
     content, usage = _extract_content_and_usage(payload) if payload else ("", None)
     try:
         parsed = parse_summary_payload(
@@ -368,7 +409,6 @@ def _summarize_prefix(
         rendered = render_summary_content(parsed)
     except Exception:  # noqa: BLE001
         return None
-    provider = first.get("provider")
     traces = list(payload.get("traces") or []) if isinstance(payload, dict) else []
     from django_aiproviders.views.prompt import _traced_model_name
 
@@ -377,7 +417,7 @@ def _summarize_prefix(
         "payload": payload,
         "usage": usage,
         "provider_name": str(first.get("name") or backend or ""),
-        "model_name": _traced_model_name(provider, traces),
+        "model_name": _traced_model_name(first.get("provider"), traces),
         "traces": traces,
     }
 
@@ -397,6 +437,43 @@ def _attach_summary_id(handle, conversation: Conversation) -> None:
         "summary_id": str(latest.id),
     }
     handle.save(update_fields=["response", "updated_at"])
+
+
+def _policy_for_backend(
+    conversation: Conversation, backend: str | None
+) -> ContextPolicy:
+    policy = policy_from_settings(conversation)
+    window = _model_context_window(backend)
+    if window is None:
+        return policy
+    return ContextPolicy(
+        context_window=min(policy.context_window, window),
+        output_reserve=policy.output_reserve,
+        system_tokens=policy.system_tokens,
+        tools_tokens=policy.tools_tokens,
+        margin=policy.margin,
+        threshold=policy.threshold,
+        min_recent_messages=policy.min_recent_messages,
+        max_passes=policy.max_passes,
+        enabled=policy.enabled,
+    )
+
+
+def _model_context_window(backend: str | None) -> int | None:
+    if not backend:
+        return None
+    try:
+        provider = get_ai_provider(attribute_search={"name": backend})
+    except Exception:  # noqa: BLE001
+        return None
+    spec_fn = getattr(provider, "get_model_spec", None)
+    if not callable(spec_fn):
+        return None
+    try:
+        window = spec_fn().context_window
+    except Exception:  # noqa: BLE001
+        return None
+    return int(window) if window else None
 
 
 def _budget_alert(usage: dict[str, Any] | None) -> str | None:

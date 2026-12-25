@@ -67,6 +67,7 @@ class Handle(models.Model):
     )
     run_id = models.CharField(max_length=64, blank=True, default="")
     request_id = models.CharField(max_length=80, blank=True, default="")
+    request_fingerprint = models.CharField(max_length=64, blank=True, default="")
     status = models.CharField(max_length=32, default="completed")
     error = models.JSONField(default=dict, blank=True)
     definition_refs = models.JSONField(default=dict, blank=True)

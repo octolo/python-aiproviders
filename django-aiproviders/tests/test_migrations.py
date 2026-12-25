@@ -2,7 +2,8 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-LATEST = ("django_aiproviders", "0004_conversation_profile_digest_and_more")
+LATEST = ("django_aiproviders", "0005_handle_request_fingerprint")
+PROFILE = ("django_aiproviders", "0004_conversation_profile_digest_and_more")
 HANDLESTEP = ("django_aiproviders", "0003_handlestep")
 CONVERSATIONS = (
     "django_aiproviders",
@@ -93,8 +94,39 @@ def test_0004_preserves_existing_conversations_and_handles():
         assert migrated_handle.definition_refs == {}
         assert migrated_handle.skill_id is None
         assert migrated_handle.status == "completed"
+        assert migrated_handle.request_fingerprint == ""
         assert new_apps.get_model("django_aiproviders", "Role").objects.count() == 0
         assert new_apps.get_model("django_aiproviders", "Skill").objects.count() == 0
+    finally:
+        executor.loader.build_graph()
+        executor.migrate([LATEST])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_0005_adds_fingerprint_without_rewriting_legacy_handles():
+    executor = MigrationExecutor(connection)
+    try:
+        executor.migrate([PROFILE])
+        old_apps = executor.loader.project_state([PROFILE]).apps
+        handle_model = old_apps.get_model("django_aiproviders", "Handle")
+        handle_model.objects.create(
+            instruction="legacy 0004",
+            conversation="",
+            context={},
+            provider="openai",
+            model_name="gpt-4.1",
+            response={"content": "legacy"},
+            status="completed",
+        )
+        executor.loader.build_graph()
+        executor.migrate([LATEST])
+        migrated = (
+            executor.loader.project_state([LATEST])
+            .apps.get_model("django_aiproviders", "Handle")
+            .objects.get(instruction="legacy 0004")
+        )
+        assert migrated.request_fingerprint == ""
+        assert migrated.status == "completed"
     finally:
         executor.loader.build_graph()
         executor.migrate([LATEST])

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
-import time
 from importlib.resources import files
 
 import pytest
 from django.contrib.auth.models import User
 from django.db import connection, connections
-from django_aiproviders.models import Handle, Message
+from django_aiproviders.memory import DjangoMemoryStore
+from django_aiproviders.models import Conversation, ConversationSummary, Handle, Message
 from django_aiproviders.scope import ConversationScope
 from django_aiproviders.services.conversation import (
     ConversationConflict,
@@ -20,8 +21,13 @@ from django_aiproviders.services.definitions import DefinitionService
 
 
 def _require_postgresql() -> None:
-    if connection.vendor != "postgresql":
-        pytest.skip("PostgreSQL is required to prove select_for_update")
+    if connection.vendor == "postgresql":
+        return
+    if os.getenv("AIPROVIDERS_TEST_POSTGRES") == "1":
+        pytest.fail(
+            "AIPROVIDERS_TEST_POSTGRES=1 but the test database is not PostgreSQL"
+        )
+    pytest.skip("PostgreSQL is required to prove select_for_update")
 
 
 def _scope(user) -> ConversationScope:
@@ -64,12 +70,19 @@ def owner(db):
     return User.objects.create_user("pg-owner", password="owner", is_staff=True)
 
 
-def _slow_prompt(calls: list[str], lock: threading.Lock):
+def _gated_prompt(
+    calls: list[str],
+    lock: threading.Lock,
+    started: threading.Event,
+    release: threading.Event,
+):
     def fake_prompt(instruction, *args, **kwargs):
         skill = str(kwargs.get("skill") or "none")
         with lock:
             calls.append(skill)
-        time.sleep(0.25)
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("concurrent turn was not released")
         return [
             {
                 "name": "light-provider",
@@ -84,7 +97,7 @@ def _slow_prompt(calls: list[str], lock: threading.Lock):
                     ),
                     "status": "completed",
                 },
-                "response_time": 0.25,
+                "response_time": 0.0,
             }
         ]
 
@@ -109,9 +122,11 @@ def _run_in_thread(target, results: list, errors: list) -> threading.Thread:
 def test_concurrent_same_request_id_runs_once(owner, monkeypatch):
     calls: list[str] = []
     lock = threading.Lock()
+    started = threading.Event()
+    release = threading.Event()
     monkeypatch.setattr(
         "django_aiproviders.services.conversation.prompt_ai",
-        _slow_prompt(calls, lock),
+        _gated_prompt(calls, lock, started, release),
     )
     service = ConversationService()
     conversation = service.create(_scope(owner), title="Idempotent")
@@ -127,9 +142,11 @@ def test_concurrent_same_request_id_runs_once(owner, monkeypatch):
         )
 
     first = _run_in_thread(send, results, errors)
+    assert started.wait(timeout=5)
     second = _run_in_thread(send, results, errors)
-    first.join()
-    second.join()
+    second.join(timeout=5)
+    release.set()
+    first.join(timeout=5)
 
     completed = [item for item in results if item.get("status") == "completed"]
     conflicts = [item for item in errors if isinstance(item, ConversationConflict)]
@@ -154,9 +171,30 @@ def test_concurrent_same_request_id_runs_once(owner, monkeypatch):
 def test_concurrent_runs_keep_profile_and_skill_isolated(owner, monkeypatch):
     calls: list[str] = []
     lock = threading.Lock()
+    entered = threading.Barrier(2)
+
+    def fake_prompt(instruction, *args, **kwargs):
+        skill = str(kwargs.get("skill") or "none")
+        with lock:
+            calls.append(skill)
+        entered.wait(timeout=5)
+        return [
+            {
+                "name": "light-provider",
+                "result": {
+                    "result": {"content": f"ok:{skill}"},
+                    "assistant_profile": kwargs.get("assistant_profile"),
+                    "role": kwargs.get("role"),
+                    "skill": {"slug": skill.split("@")[0], "version": 1},
+                    "status": "completed",
+                },
+                "response_time": 0.0,
+            }
+        ]
+
     monkeypatch.setattr(
         "django_aiproviders.services.conversation.prompt_ai",
-        _slow_prompt(calls, lock),
+        fake_prompt,
     )
     service = DefinitionService()
     service.import_bundle(_legal_bundle(), namespace="default")
@@ -214,3 +252,99 @@ def test_concurrent_runs_keep_profile_and_skill_isolated(owner, monkeypatch):
     assert Message.objects.filter(conversation=legal).count() == 2
     assert Message.objects.filter(conversation=general).count() == 2
     assert set(calls) == {"contract_analysis@1", "general_chat@1"}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_different_request_ids_keep_one_owner(owner, monkeypatch):
+    calls: list[str] = []
+    lock = threading.Lock()
+    started = threading.Event()
+    release = threading.Event()
+    monkeypatch.setattr(
+        "django_aiproviders.services.conversation.prompt_ai",
+        _gated_prompt(calls, lock, started, release),
+    )
+    conversation = ConversationService().create(_scope(owner), title="Busy")
+    results: list[dict] = []
+    errors: list[Exception] = []
+
+    def send(request_id: str, content: str):
+        return ConversationService().send_message(
+            str(conversation.id),
+            _scope(owner),
+            content=content,
+            request_id=request_id,
+        )
+
+    first = _run_in_thread(lambda: send("turn-a", "A"), results, errors)
+    assert started.wait(timeout=5)
+    second = _run_in_thread(lambda: send("turn-b", "B"), results, errors)
+    second.join(timeout=5)
+    release.set()
+    first.join(timeout=5)
+    completed = [item for item in results if item.get("status") == "completed"]
+    conflicts = [item for item in errors if isinstance(item, ConversationConflict)]
+    assert len(calls) == 1
+    assert len(completed) == 1
+    assert len(conflicts) == 1
+    assert Handle.objects.filter(conversation_ref=conversation).count() == 1
+    assert Message.objects.filter(conversation=conversation).count() == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgres_stale_worker_cannot_unlock_a_newer_run(owner):
+    service = ConversationService()
+    conversation = service.create(_scope(owner))
+    Conversation.objects.filter(pk=conversation.pk).update(status="running")
+    Handle.objects.create(
+        instruction="new",
+        conversation_ref=conversation,
+        run_id="new-run",
+        status="running",
+        model_name="gpt",
+    )
+    service._unlock(conversation, status="idle", run_id="old-run")
+    conversation.refresh_from_db()
+    assert conversation.status == "running"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgres_stale_summary_is_rejected_after_hide(owner):
+    conversation = ConversationService().create(_scope(owner), title="Sum")
+    Message.objects.create(
+        conversation=conversation, sequence=1, role="user", content="secret"
+    )
+    conversation.version = 1
+    conversation.save(update_fields=["version"])
+    store = DjangoMemoryStore()
+    store.save_summary(
+        {
+            "conversation_id": str(conversation.id),
+            "covered_from_seq": 1,
+            "covered_through_seq": 1,
+            "content": "Objective: secret",
+            "expected_covered_through": None,
+        },
+        expected_version=1,
+        scope=_scope(owner),
+    )
+    ConversationService().hide_message(str(conversation.id), 1, _scope(owner))
+    with pytest.raises(ValueError, match="stale"):
+        store.save_summary(
+            {
+                "conversation_id": str(conversation.id),
+                "covered_from_seq": 1,
+                "covered_through_seq": 1,
+                "content": "Objective: rewritten",
+                "expected_covered_through": 1,
+            },
+            expected_version=1,
+            scope=_scope(owner),
+        )
+    latest = (
+        ConversationSummary.objects.filter(conversation=conversation)
+        .order_by("-created_at")
+        .first()
+    )
+    assert latest is not None
+    assert latest.status != "complete" or "rewritten" not in (latest.content or "")

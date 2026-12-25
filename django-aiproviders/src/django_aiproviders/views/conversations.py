@@ -182,6 +182,9 @@ def conversation_messages(request: HttpRequest, conversation_id: str) -> JsonRes
     try:
         if request.method == "GET":
             return _messages_page(request, service, conversation_id, scope)
+        conversation = service.get(conversation_id, scope)
+        if conversation.profile_slug and not user_can_use_profile(request.user):
+            return JsonResponse({"error": "Profile access denied."}, status=403)
         return _send_conversation_turn(request, service, conversation_id, scope)
     except PromptRequestError as exc:
         return _error_response(exc)

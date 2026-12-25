@@ -14,6 +14,7 @@ from aiproviders.definitions.exceptions import (
     DefinitionValidationError,
 )
 from aiproviders.definitions.limits import BUILTIN_NAMESPACE, MAX_DEFINITION_BYTES
+from aiproviders.policy import strictest_limit
 
 from django_aiproviders.models import (
     AssistantProfile,
@@ -94,6 +95,14 @@ def pin_profile(
         policy["min_recent_messages"] = memory.get("min_recent_messages")
     if routing.get("allowed_providers") is not None:
         policy["allowed_providers"] = list(routing.get("allowed_providers") or [])
+    if routing.get("max_tokens") is not None:
+        policy["max_tokens"] = strictest_limit(
+            policy.get("max_tokens"), routing.get("max_tokens")
+        )
+    if routing.get("max_cost") is not None:
+        policy["max_cost"] = strictest_limit(
+            policy.get("max_cost"), routing.get("max_cost")
+        )
     conversation.policy = policy
     conversation.save(
         update_fields=[
@@ -121,10 +130,15 @@ def ensure_pinned_profile(conversation: Conversation, *, namespace: str) -> None
     row = _published_row(AssistantProfile, namespace, profile.slug, profile.version)
     if conversation.profile_digest and row.digest != conversation.profile_digest:
         raise DefinitionUnavailableError(_PUBLIC_UNAVAILABLE)
-    registry.get_role(
-        DefinitionRef(conversation.role_slug, int(conversation.role_version or 0)),
-        scope=scope,
+    role_ref = DefinitionRef(
+        conversation.role_slug, int(conversation.role_version or 0)
     )
+    role = registry.get_role(role_ref, scope=scope)
+    role_row = _published_row(Role, namespace, role.slug, role.version)
+    if conversation.role_digest and role_row.digest != conversation.role_digest:
+        raise DefinitionUnavailableError(_PUBLIC_UNAVAILABLE)
+    if profile.role != role.ref:
+        raise DefinitionUnavailableError(_PUBLIC_UNAVAILABLE)
 
 
 def public_catalog(namespace: str) -> list[dict[str, Any]]:
@@ -132,19 +146,22 @@ def public_catalog(namespace: str) -> list[dict[str, Any]]:
     scope = scope_for(namespace)
     items: list[dict[str, Any]] = []
     for ref in registry.list_profiles(scope=scope):
-        profile = registry.get_profile(ref, scope=scope)
-        role = registry.get_role(profile.role, scope=scope)
-        skills = []
-        for skill_ref in profile.skills:
-            skill = registry.get_skill(skill_ref, scope=scope)
-            skills.append(
-                {
-                    "slug": skill.slug,
-                    "version": skill.version,
-                    "name": skill.name,
-                    "description": skill.description,
-                }
-            )
+        try:
+            profile = registry.get_profile(ref, scope=scope)
+            role = registry.get_role(profile.role, scope=scope)
+            skills = []
+            for skill_ref in profile.skills:
+                skill = registry.get_skill(skill_ref, scope=scope)
+                skills.append(
+                    {
+                        "slug": skill.slug,
+                        "version": skill.version,
+                        "name": skill.name,
+                        "description": skill.description,
+                    }
+                )
+        except DefinitionError:
+            continue
         items.append(
             {
                 "slug": profile.slug,
