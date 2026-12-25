@@ -34,26 +34,26 @@ def _print_usage_recap(provider) -> None:
     for i, s in enumerate(steps, 1):
         rows.append(
             {
-                "Appel": i,
+                "Call": i,
                 "Action": s.get("intent", ""),
-                "Tokens entrant": s.get("input_tokens", 0),
-                "Tokens sortant": s.get("output_tokens", 0),
+                "Input tokens": s.get("input_tokens", 0),
+                "Output tokens": s.get("output_tokens", 0),
                 "Cost": _format_cost(s.get("cost")),
             }
         )
     rows.append(
         {
-            "Appel": "Total",
+            "Call": "Total",
             "Action": "",
-            "Tokens entrant": usage.get("input_tokens", 0),
-            "Tokens sortant": usage.get("output_tokens", 0),
+            "Input tokens": usage.get("input_tokens", 0),
+            "Output tokens": usage.get("output_tokens", 0),
             "Cost": _format_cost(usage.get("total_cost")),
         }
     )
     print_separator()
     print_header("AI calls summary")
     print_separator()
-    print(format_tabulate(rows, empty_message="Aucun appel."))
+    print(format_tabulate(rows, empty_message="No calls."))
 
 
 _ARG_CONFIG = {

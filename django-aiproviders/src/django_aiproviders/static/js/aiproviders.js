@@ -48,7 +48,7 @@ function fillProfileControls(overlay, profiles, conversation) {
     const roleEl = overlay.querySelector("#aiproviders-role");
     if (!profileSelect || !skillSelect) return;
     const pinned = conversation && conversation.assistant_profile;
-    profileSelect.innerHTML = '<option value="">Sans profil</option>' + (profiles || []).map(function (item) {
+    profileSelect.innerHTML = '<option value="">No profile</option>' + (profiles || []).map(function (item) {
         return '<option value="' + escapeHtml(item.slug) + "@" + escapeHtml(item.version) + '">' + escapeHtml(item.name) + "</option>";
     }).join("");
     if (pinned) {
@@ -60,14 +60,14 @@ function fillProfileControls(overlay, profiles, conversation) {
             return item.slug + "@" + item.version === profileSelect.value;
         });
         const allowNone = !selected || (selected.selection && selected.selection.allow_no_skill);
-        skillSelect.innerHTML = '<option value="auto">Automatique</option>' +
-            (allowNone ? '<option value="none">Aucun</option>' : "") +
+        skillSelect.innerHTML = '<option value="auto">Automatic</option>' +
+            (allowNone ? '<option value="none">None</option>' : "") +
             ((selected && selected.skills) || []).map(function (skill) {
                 return '<option value="' + escapeHtml(skill.slug) + "@" + escapeHtml(skill.version) + '">' + escapeHtml(skill.name) + "</option>";
             }).join("");
         if (roleEl) {
             const role = conversation && conversation.role ? conversation.role : (selected && selected.role);
-            roleEl.textContent = role ? ("Rôle: " + (role.name || role.slug) + " v" + role.version) : "";
+            roleEl.textContent = role ? ("Role: " + (role.name || role.slug) + " v" + role.version) : "";
         }
         skillSelect.disabled = !selected;
     }
@@ -313,7 +313,7 @@ function showWidget(iconEl, inputEl) {
                             }
                         })
                         .catch(() => {
-                            responseEl.textContent = "Erreur";
+                            responseEl.textContent = "Error";
                             sending = false;
                             if (submitBtn) submitBtn.disabled = false;
                         });

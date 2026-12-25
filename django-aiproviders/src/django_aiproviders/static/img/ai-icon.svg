@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="9.5 0.5 13 13">
   <defs>
     <clipPath id="octagon-clip">
-      <!-- Inset pour rester à l'intérieur de la bordure (stroke) -->
+      <!-- Inset to stay inside the stroke -->
       <path transform="translate(16,7) scale(0.85) translate(-16,-7)" 
             d="M16,1.5 L19.9,3.1 L21.5,7 L19.9,10.9 L16,12.5 L12.1,10.9 L10.5,7 L12.1,3.1 Z"/>
     </clipPath>
   </defs>
-  <!-- Octogone régulier -->
+  <!-- Regular octagon -->
   <path d="M16,1.5 L19.9,3.1 L21.5,7 L19.9,10.9 L16,12.5 L12.1,10.9 L10.5,7 L12.1,3.1 Z" 
         fill="#1a1a2e" stroke="#5a7a9a" stroke-width="1"/>
   <g clip-path="url(#octagon-clip)">
