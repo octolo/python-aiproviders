@@ -46,7 +46,9 @@ Apply `0003_handlestep` after `0002`. It only adds the `HandleStep` table. Rever
 
 Apply `0004_conversation_profile_digest_and_more` after `0003`. It adds the role, skill, and profile tables plus nullable conversation and Handle references. Existing conversations and Handle rows stay intact and unpinned until an authorized `PATCH` attaches a profile. Reverse that migration to drop the new tables and reference fields.
 
-A running conversation returns HTTP 409. Quotas return HTTP 403. A second submit of the same `request_id` is idempotent. A different payload for that `request_id` is a conflict.
+Apply `0005_handle_request_fingerprint` after `0004`. It adds `Handle.request_fingerprint`. Existing Handle rows keep an empty fingerprint and continue to match on instruction, requested skill, and `skill_input`. New turns store a digest of the full client payload. Reverse that migration to drop the field.
+
+A running conversation returns HTTP 409. Quotas return HTTP 403. A second submit of the same `request_id` is idempotent and does not consume a new quota. A different payload for that `request_id` is a conflict. Replay still requires the current profile permission. If finalization fails after the provider returns, the Handle is marked failed, the conversation returns to idle, and no assistant message is stored.
 
 Conversation `POST` requests require a CSRF token. A missing token returns HTTP 403.
 
@@ -64,4 +66,6 @@ The default test suite uses SQLite. Concurrent locking is also covered on Postgr
 
 A conversation created without a profile keeps the legacy planner loop. A profile can be attached later with `PATCH` and `assistant_profile` only while the thread is still unpinned.
 
-The summarizer still runs `conversation_summary` without role or skill instructions. Profile memory and provider limits copied onto the conversation remain in force.
+The summarizer still runs `conversation_summary` without role or skill instructions. Profile memory and provider limits copied onto the conversation remain in force. The usable window is the minimum of the configured cap and the selected model window when that window is known. An unknown model window keeps the conservative configured cap.
+
+When `AIPROVIDERS_PROFILE_PERMISSION` is configured, message `POST` rechecks that permission after the conversation is resolved and before Handle reservation, summary, or transport.

@@ -239,6 +239,8 @@ python-aiproviders/
 - [docs/COMPAT_0.6.0.md](docs/COMPAT_0.6.0.md) – Role and skill execution notes
 - [docs/STABILIZATION.md](docs/STABILIZATION.md) – FIX-01 to FIX-10 status and limits
 - [docs/RAPPORT_ROLES_SKILLS.md](docs/RAPPORT_ROLES_SKILLS.md) – Closure report for roles and skills
+- [docs/RAPPORT_PLAN3_STABILISATION_SECURITE.md](docs/RAPPORT_PLAN3_STABILISATION_SECURITE.md) – Plan 3 closure report
+- [docs/PLAN_STABILISATION_SECURITE_AIPROVIDERS.md](docs/PLAN_STABILISATION_SECURITE_AIPROVIDERS.md) – Plan 3 source document
 - [docs/development.md](docs/development.md) – Development guidelines
 - [docs/AI.md](docs/AI.md) – AI assistant guidelines
 

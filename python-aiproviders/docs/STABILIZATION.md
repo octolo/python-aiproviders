@@ -1,27 +1,39 @@
 # Stabilization status
 
-Reference HEAD: `99de8c6` (`0.5.0`). The working tree implements the roles and
-skills lots. The package version stays `0.5.0` until a release is authorized.
-No paid API was called during the local checks.
+Reference HEAD: `892de24` (`0.5.0`). The working tree implements Plan 3
+security and stabilization. The package version stays `0.5.0` until a release
+is authorized. No paid API was called during the local checks.
 
 ## FIX-01 to FIX-10
 
 | ID | Status | Evidence |
 |---|---|---|
-| FIX-01 | Corrected | `helpers.prompt` uses `prompt_first` / `prompt_compare`. Allowlists are applied before any call. Tests: `test_compare_mode_honors_allowlist`, `test_empty_env_allowlist_calls_nobody`, `test_prompt_view_passes_settings_allowlist`, `test_summarizer_respects_allowed_providers`. |
-| FIX-02 | Corrected | `Agent.run` resolves `RunRequest.intent` and related options in one place. Tests: `test_direct_agent_run_honors_request_intent_without_planner`, `test_direct_agent_run_rejects_conflicting_forced_intent`, `test_direct_agent_run_uses_messages_when_conversation_is_absent`. |
-| FIX-03 | Corrected | Budget is checked before the first call; chat completions forward `max_output_tokens`. Tests: `test_first_call_that_exceeds_token_budget_is_not_completed`, `test_budget_is_checked_before_the_first_call`, `test_chat_completion_forwards_max_output_tokens`, `test_invalid_json_still_records_usage`. |
-| FIX-04 | Corrected | Conversation turns reserve the run, then finalize under a short transaction. Stale workers cannot unlock a newer run. Tests: `test_idempotent_replay_returns_original_without_second_call`, `test_stale_worker_does_not_unlock_a_newer_run`, `test_turn_status_preserves_max_steps`. |
-| FIX-05 | Corrected | `save_summary` locks the conversation and rejects stale coverage. Hide/delete invalidates summaries under the same lock. Tests: `test_save_summary_locks_and_rejects_stale_coverage`, `test_hide_message_invalidates_summary_under_lock`. |
+| FIX-01 | Corrected | Allowlists apply before selector, planner, compare, and summary. Empty lists deny every provider. Tests: `test_r01_explicit_router_never_calls_blocked_provider_for_selector`, `test_r03_compare_never_calls_a_provider_outside_the_allowlist`, `test_compare_mode_honors_allowlist`, `test_empty_env_allowlist_calls_nobody`, `test_r35_summary_is_not_called_for_a_forbidden_backend`. |
+| FIX-02 | Corrected | `Agent.run` still resolves `RunRequest.intent`. A forced intent does not skip a required skill. Tests: `test_direct_agent_run_honors_request_intent_without_planner`, `test_r19_forced_intent_does_not_bypass_required_skill`, `test_r21_instructions_skill_keeps_declared_text_format`. |
+| FIX-03 | Corrected | Effective ceilings are the minimum of defined values. Zero is a real ceiling. Tests: `test_r11_run_budget_cannot_raise_policy_ceiling`, `test_r12_zero_token_budget_blocks_before_transport`, `test_r13_rendered_role_prompt_is_blocked_before_transport`, `test_r14_next_call_cost_above_remaining_is_refused_before_transport`. |
+| FIX-04 | Corrected | Turns reserve a run, store a request fingerprint, and finalize under a short transaction. A failure after the LLM returns marks the Handle failed and unlocks the conversation. Tests: `test_r37_same_request_id_with_different_backend_is_conflict`, `test_r38_identical_replay_does_not_consume_quota`, `test_idempotent_replay_returns_original_without_second_call`, `test_finalize_failure_marks_the_run_failed_and_unlocks`. |
+| FIX-05 | Corrected | `save_summary` rejects stale coverage. Hide is refused while a run is active. PostgreSQL concurrency tests passed locally. Tests: `test_save_summary_locks_and_rejects_stale_coverage`, `test_r33_hide_is_rejected_while_a_run_is_active`, `test_postgres_stale_summary_is_rejected_after_hide`. |
 | FIX-06 | Corrected | Traces record the model actually used. Test: `test_trace_records_the_model_actually_used`. |
-| FIX-07 | Corrected | Compaction follows the threshold unless forced. Incompatible JSON backends are refused. Tests: `test_compact_respects_threshold_unless_forced`, `test_summarizer_refuses_incompatible_json_backend`, `test_llama_does_not_advertise_generic_structured_json`. |
-| FIX-08 | Corrected with a remaining tool limit | Empty arguments are validated. Timeouts return without waiting for the worker. Non-idempotent retries stay forbidden. Tests: `test_tool_validates_omitted_arguments_against_required_schema`, `test_tool_timeout_returns_without_waiting_for_the_worker`. A thread still cannot cancel an external side effect. |
-| FIX-09 | Corrected | Schema validation uses jsonschema, including `maxLength` and non-finite numbers. Tests: `test_schema_enforces_max_length_and_rejects_unknown_keywords`, `test_schema_rejects_non_finite_numbers`. |
-| FIX-10 | Corrected locally | Virtual CharFields receive `max_length`. `llama_cpp` stays optional and is ignored by mypy. Local matrix: Python 3.10, 3.12, and 3.14; Django tests 77 passed on each. Wheels were built and installed outside the checkout. GitHub Actions was not re-run because the work is unpushed. |
+| FIX-07 | Corrected | Compaction uses the model window when known, a conservative configured cap otherwise, and an explicit summary budget. Tests: `test_r34_model_window_caps_the_configured_context`, `test_compact_respects_threshold_unless_forced`, `test_r36_summary_usage_is_persisted_on_the_summary_row`. |
+| FIX-08 | Corrected with a remaining tool limit | Empty tool allowlists deny every tool. Non-idempotent timeouts are not retried. Tests: `test_r29_empty_tool_allowlist_never_calls_the_tool`, `test_r30_non_idempotent_timeout_is_not_retried`. A thread still cannot cancel an external side effect. |
+| FIX-09 | Corrected | Schema validation still uses jsonschema. Selector `null`/`null` is a usable result. Tests: `test_schema_enforces_max_length_and_rejects_unknown_keywords`, `test_r23_null_skill_choice_is_usable_through_real_dispatch`. |
+| FIX-10 | Corrected locally | Full audit is blocking. Django dependency audit installs the local wheels. Typing includes `tests/settings.py`. PostgreSQL CI is declared. Local matrix: Python 3.12 / Django 5.2, Python 3.10 / Django 4.2, and Python 3.14 / Django 5.2. Wheels were installed outside the checkout. GitHub Actions was not re-run because the work is unpushed. |
+
+## Plan 3 decisions
+
+- `None` means unconstrained. An empty allowlist denies every candidate.
+- Effective policy is bound before skill selection, planner, tools, compare, and summary.
+- A caller budget can only lower a policy ceiling.
+- `allow_no_skill=false` requires a selected skill, including when the intent is forced.
+- An instructions skill keeps its declared output format.
+- Django rechecks `user_can_use_profile` on every message `POST` and on replay.
+- Snapshot `None` reloads history. Snapshot `[]` stays empty.
+- Apply `0005_handle_request_fingerprint` before relying on full-payload replay.
 
 ## Remaining limits
 
-- SQLite tests cover idempotence, HTTP 409, and stale-worker recovery. Concurrent `select_for_update` checks were run locally on PostgreSQL.
+- SQLite tests cover idempotence, HTTP 409, and stale-worker recovery. Concurrent `select_for_update` checks passed locally on PostgreSQL 17.11: 5 concurrency tests, 103 Django tests, 0 skipped.
 - Tool timeouts cannot guarantee cancellation of an external effect.
+- Monetary ceilings are local estimates. Unknown cost is stored as unknown, never as zero.
 - Streaming, RAG, and multi-skill composition stay out of scope.
 - Remote CI, audit on GitHub, and a 0.6.0 release still require an authorized push.
