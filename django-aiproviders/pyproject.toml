@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-aiproviders"
-version = "0.6.0"
+version = "0.6.1"
 description = "Django integration for AI provider management. Provides Django models and admin for the aiproviders library."
 readme = "README.md"
 authors = [{ name = "Octolo", email = "dev@octolo.tech" }]
@@ -27,6 +27,8 @@ classifiers = [
   "Framework :: Django :: 5.0",
   "Framework :: Django :: 5.1",
   "Framework :: Django :: 5.2",
+  "Framework :: Django :: 6.0",
+  "Framework :: Django :: 6.1",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",

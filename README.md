@@ -5,7 +5,7 @@ Monorepo for **aiproviders**, a Python library for AI providers, and
 
 ## CI
 
-CI checks Python 3.10 / Django 4.2 and Python 3.12 / Django 5.2, package
+CI checks Python 3.10 / Django 4.2 and Python 3.12 / Django 5.2, 6.0, and 6.1, package
 builds, Ruff, Bandit, dependency advisories, wheel installation, and the
 pytest suites. A blocking full audit and a PostgreSQL concurrency job also
 run. Django dependency audit builds the local wheels from the same commit.
